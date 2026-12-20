@@ -120,7 +120,7 @@
       <div class="grid" id="cons"></div>
     </section>
   </div>
-  <p class="foot">Stops (b/p, d/t, g/k): hold the shape, then open it. Open it gently for b, d, g. Open it with a jab of the vowel hand for p, t, k, because in English those come with a puff of air. Keep breathing while you hold the shape to hum m, n, ng. Hold a vowel shape and press Teach (or keys 1 to 6) so it learns your hands. Taught shapes are kept in this browser.</p>
+  <p class="foot">Stops (b/p, d/t, g/k): hold the shape, then open it. Open it gently for b, d, g. Open it with a jab of the vowel hand for p, t, k, because in English those come with a puff of air. Keep breathing while you hold the shape closed and the air goes out through your nose: that makes m, n and ng. Hold a vowel shape and press Teach (or keys 1 to 6) so it learns your hands. Taught shapes are kept in this browser.</p>
 </main>
 
 <script type="module">
@@ -173,11 +173,11 @@ const SCALE = { ap:0.32, curl:0.20, spread:0.28 };
 // ---------- consonant shapes (strong hand) ----------
 const CONS = {
   open: { label:"open", say:"",         hint:"Relaxed open hand. The mouth is open and the vowel comes through.", kind:"open" },
-  lips: { label:"m b p", say:"m",       hint:"Fist: lips shut. Hum for m. Open for b, or open with a jab for p.", kind:"stop",
+  lips: { label:"m b p", say:"m",       hint:"Fist: lips shut. Keep breathing while it's closed for m, a hum through the nose. Open for b, or open with a jab for p.", kind:"stop",
           burst:{ f:900, Q:0.7 }, voiced:"b", unvoiced:"p" },
-  tip:  { label:"n d t", say:"n",       hint:"Thumb on middle fingertip: tongue tip behind the teeth. Hum for n. Open for d, or with a jab for t.", kind:"stop",
+  tip:  { label:"n d t", say:"n",       hint:"Thumb on middle fingertip: tongue tip behind the teeth. Keep breathing while it's closed for n. Open for d, or with a jab for t.", kind:"stop",
           burst:{ f:4200, Q:1.0 }, voiced:"d", unvoiced:"t" },
-  back: { label:"ng g k", say:"ng",     hint:"Thumb on little fingertip: back of the tongue. Hum for ng. Open for g, or with a jab for k.", kind:"stop",
+  back: { label:"ng g k", say:"ng",     hint:"Thumb on little fingertip: back of the tongue. Keep breathing while it's closed for ng, as in \"sing\". Open for g, or with a jab for k.", kind:"stop",
           burst:{ f:2000, Q:1.6 }, voiced:"g", unvoiced:"k" },
   s:    { label:"s z",  say:"s",  voicedSay:"z",  hint:"Index and middle up together: teeth close, tongue just behind. Strong breath for s, gentle breath for z.", kind:"fric", f:6500, Q:1.6, g:0.55 },
   sh:   { label:"sh zh", say:"sh", voicedSay:"zh", hint:"Index, middle and ring up, little finger down. Strong breath for sh, gentle for the zh in \"measure\".", kind:"fric", f:2700, Q:1.3, g:0.55 },
