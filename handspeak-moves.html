@@ -33,6 +33,29 @@
   .chip { padding:2px 8px; border-radius:8px; background:var(--panel2); color:var(--muted); font-weight:700; font-size:.95rem; transition:background .12s, color .12s; }
   .chip.on { background:var(--art); color:#06191d; }
   .plus { color:var(--muted); font-weight:700; }
+  .try { margin-top:10px; width:100%; background:var(--voice); color:#1a1205; }
+  #practice { position:fixed; inset:0; background:rgba(8,10,13,.92); display:flex; align-items:center; justify-content:center; padding:10px; z-index:10; }
+  #practice[hidden] { display:none; }
+  .pbox { background:var(--panel); border-radius:16px; width:min(100%, 900px); max-height:100%; overflow:auto; padding:14px; }
+  .phead { display:flex; justify-content:space-between; align-items:start; gap:10px; }
+  .phead h2 { margin:0; font-size:1.5rem; color:var(--ink); }
+  .phead p { margin:2px 0 0; color:var(--muted); }
+  .pstage { position:relative; margin-top:10px; background:#000; border-radius:12px; overflow:hidden; aspect-ratio:4/3; }
+  .pstage video { display:none; }
+  #pview { width:100%; height:100%; display:block; }
+  #pdemo { position:absolute; right:10px; top:10px; width:30%; height:auto; background:rgba(24,27,34,.9); border-radius:10px; }
+  #pchips { margin-top:10px; }
+  #pchips .chip { font-size:1.2rem; padding:4px 12px; }
+  #pchips .chip.done { background:#7ee787; color:#0b2410; }
+  #pstatus { margin:8px 0 0; color:var(--muted); min-height:1.5em; }
+  #pdone { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; background:rgba(15,17,21,.82); text-align:center; }
+  #pdone[hidden] { display:none; }
+  .tick { width:120px; height:120px; border-radius:50%; background:#2ea043; display:flex; align-items:center; justify-content:center; animation:pop .35s ease-out; }
+  @keyframes pop { from { transform:scale(.4); opacity:0 } to { transform:scale(1); opacity:1 } }
+  #pdone p { margin:0; font-size:1.3rem; font-weight:700; }
+  .prow { display:flex; gap:10px; flex-wrap:wrap; justify-content:center; }
+  .big { background:var(--voice); color:#1a1205; padding:12px 22px; }
+  .close { background:var(--panel2); }
 </style>
 </head>
 <body>
@@ -49,6 +72,27 @@
   </header>
   <div id="sections"></div>
 </main>
+
+<div id="practice" hidden role="dialog" aria-modal="true" aria-labelledby="ptitle">
+  <div class="pbox">
+    <div class="phead">
+      <div><h2 id="ptitle"></h2><p id="phint"></p></div>
+      <button class="close" id="pclose">Close</button>
+    </div>
+    <div class="pstage">
+      <video id="pcam" playsinline muted></video>
+      <canvas id="pview" width="640" height="480"></canvas>
+      <canvas id="pdemo" width="300" height="240"></canvas>
+      <div id="pdone" hidden>
+        <div class="tick"><svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
+        <p>You did it!</p>
+        <div class="prow"><button class="close" id="pagain">Try again</button><button class="big" id="pback">Back to the moves</button></div>
+      </div>
+    </div>
+    <div class="chips" id="pchips"></div>
+    <p id="pstatus"></p>
+  </div>
+</div>
 
 <script>
 {
@@ -182,7 +226,8 @@ for (const S of SECTIONS) {
   const grid = sec.querySelector(".grid");
   for (const c of S.cards) {
     const el = document.createElement("div"); el.className = "card";
-    el.innerHTML = `<canvas width="300" height="240"></canvas><div class="top"><span class="v"></span><span class="w"></span></div><div class="chips"></div><p></p>`;
+    el.innerHTML = `<canvas width="300" height="240"></canvas><div class="top"><span class="v"></span><span class="w"></span></div><div class="chips"></div><p></p><button class="try">Try this</button>`;
+    el.querySelector(".try").onclick = () => window.openPractice && window.openPractice(c);
     el.querySelector(".v").textContent = c.v; el.querySelector(".w").textContent = c.w || ""; el.querySelector("p").textContent = c.hint;
     const chips = (c.sounds || []).map((snd, i) => {
       if (i) { const plus = document.createElement("span"); plus.className = "plus"; plus.textContent = "+"; el.querySelector(".chips").appendChild(plus); }
@@ -247,7 +292,435 @@ function drawCard(k, now){
 }
 function loop(now){ for (const k of cards) if (visible.has(k.el)) drawCard(k, now); requestAnimationFrame(loop); }
 requestAnimationFrame(loop);
+window.HS = { drawCard, saved };
 }
 </script>
+<script type="module">
+// ================= practice window: try one move with the camera =================
+const BUNDLE = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+const WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
+const MODEL = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
+const $ = id => document.getElementById(id);
+const clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v)), lerp=(a,b,t)=>a+(b-a)*t;
+const STORE = "handvoice.v3";
+function load(){ try { return JSON.parse(localStorage.getItem(STORE) || "{}"); } catch { return {}; } }
+
+// ---------- vowels, shapes and the sound of each ----------
+const VOWELS = {
+  oo:{ f1:300, f2:870,  shape:{ ap:0.05, curl:1.42, spread:0.91 } }, aw:{ f1:580, f2:880,  shape:{ ap:0.49, curl:1.70, spread:1.13 } },
+  uh:{ f1:500, f2:1450, shape:{ ap:0.88, curl:1.94, spread:1.32 } }, ah:{ f1:740, f2:1150, shape:{ ap:1.32, curl:2.22, spread:1.54 } },
+  eh:{ f1:550, f2:1850, shape:{ ap:1.19, curl:2.20, spread:1.88 } }, ih:{ f1:400, f2:1950, shape:{ ap:1.13, curl:2.18, spread:2.05 } },
+  ee:{ f1:280, f2:2250, shape:{ ap:1.06, curl:2.17, spread:2.22 } },
+};
+const VK = Object.keys(VOWELS), SCALE = { ap:0.32, curl:0.20, spread:0.28 };
+const mixShape = (a,b,t) => ({ ap:lerp(a.ap,b.ap,t), curl:lerp(a.curl,b.curl,t), spread:lerp(a.spread,b.spread,t) });
+function templateOf(k, P){
+  if (P.taught && P.taught[k]) return P.taught[k];
+  const m = P.measured;
+  if (m && m[k]) return m[k];
+  if (k === "ih" && m && m.ah && m.ee) return mixShape(m.ah, m.ee, 0.75);
+  return VOWELS[k].shape;
+}
+const CLOSE = { lips:{ burst:900, Q:0.7 }, tip:{ burst:4200, Q:1 }, back:{ burst:2000, Q:1.6 }, ch:{ burst:2900, Q:1.3, len:0.13 } };
+const FRIC = { s:{ f:6500, Q:1.6, g:0.55 }, sh:{ f:2700, Q:1.3, g:0.55 }, th:{ f:4500, Q:0.35, g:0.16 }, f:{ f:5000, Q:0.45, g:0.22 } };
+const APPROX = { l:{ f1:360, f2:1050, f3:2700 }, r:{ f1:420, f2:1150, f3:1650 } };
+const NAMES = { lips:"a fist", tip:"thumb on middle fingertip", back:"thumb on little fingertip", ch:"fingers bunched at the camera",
+  s:"the s shape", sh:"the sh shape", th:"the th shape", f:"thumb on index fingertip", l:"index finger up", r:"thumb on ring fingertip", open:"an open hand" };
+
+// ---------- what to do for each card: a list of steps ----------
+function stepsFor(c){
+  const V = c.v, one = st => [st];
+  if (VOWELS[V]) return one({ k:"vowel", v:V });
+  const map = {
+    "breathe": one({ k:"breath" }), "h": one({ k:"jab" }), "w": one({ k:"spring" }), "pitch": one({ k:"pitch" }), "end": one({ k:"flick" }),
+    "m b p": one({ k:"shape", a:"lips" }), "n d t": one({ k:"shape", a:"tip" }), "ng g k": one({ k:"shape", a:"back" }), "ch j": one({ k:"shape", a:"ch" }),
+    "s z": one({ k:"shape", a:"s" }), "sh zh": one({ k:"shape", a:"sh" }), "th": one({ k:"shape", a:"th" }), "f v": one({ k:"shape", a:"f" }),
+    "l": one({ k:"shape", a:"l" }), "r": one({ k:"shape", a:"r" }),
+  };
+  if (c.sounds) return {
+    me:   [ { k:"hum", a:"lips", c:0 }, { k:"vowelB", v:"ee", c:1 } ],
+    two:  [ { k:"release", a:"tip", jab:true, c:0 }, { k:"vowelB", v:"oo", c:1 } ],
+    pie:  [ { k:"release", a:"lips", jab:true, c:0 }, { k:"vowelB", v:"ah", c:1 }, { k:"vowelB", v:"ee", c:2 } ],
+    shoe: [ { k:"fric", a:"sh", strong:true, c:0 }, { k:"vowelB", v:"oo", c:1 } ],
+    see:  [ { k:"fric", a:"s", strong:true, c:0 }, { k:"vowelB", v:"ee", c:1 } ],
+    hi:   [ { k:"jab", c:0 }, { k:"vowelB", v:"ah", c:1 }, { k:"vowelB", v:"ee", c:2 } ],
+    we:   [ { k:"spring", c:0 }, { k:"vowelB", v:"ee", c:1 } ],
+    law:  [ { k:"approx", a:"l", c:0 }, { k:"vowelB", v:"aw", c:1 } ],
+    sit:  [ { k:"fric", a:"s", strong:true, c:0 }, { k:"vowelB", v:"ih", c:1 }, { k:"closeFlick", a:"tip", c:2 } ],
+    map:  [ { k:"hum", a:"lips", c:0 }, { k:"vowelB", v:"ah", c:1 }, { k:"closeFlick", a:"lips", c:2 } ],
+  }[V];
+  if (map[V] && c.w && !String(c.w).startsWith("makes")) return map[V];
+  return {
+    b:  [ { k:"release", a:"lips", jab:false } ], p:  [ { k:"release", a:"lips", jab:true } ],
+    t:  [ { k:"release", a:"tip",  jab:true } ],  ch: [ { k:"release", a:"ch",   jab:true } ],
+    z:  [ { k:"fric", a:"s", strong:false } ],    s:  [ { k:"fric", a:"s", strong:true } ],
+  }[V] || map[V];
+}
+
+// ---------- hand geometry ----------
+const dist = (lm,a,b) => Math.hypot(lm[a].x-lm[b].x, lm[a].y-lm[b].y);
+const palm = lm => (dist(lm,0,9) + dist(lm,5,17)*1.1)/2 || 1e-3;
+function features(lm){
+  const p = palm(lm);
+  return { ap: Math.min(dist(lm,4,8), dist(lm,4,12))/p, curl: [8,12,16,20].reduce((s,i)=>s+dist(lm,i,0),0)/4/p, spread: dist(lm,8,20)/p };
+}
+function fingerState(lm){
+  const p = palm(lm);
+  const ext = [[8,6],[12,10],[16,14],[20,18]].map(([t,j]) => dist(lm,t,0) > dist(lm,j,0)*1.12);
+  const touch = [8,12,16,20].map(t => dist(lm,4,t)/p), near = touch.indexOf(Math.min(...touch));
+  const fwd = ((lm[0].z||0) - [8,12,16,20].reduce((s,k)=>s+(lm[k].z||0),0)/4) / p;
+  return { ext, touch, near, touching: touch[near] < 0.32, fwd, bunch: dist(lm,8,20)/p };
+}
+function consShape(lm){
+  const st = fingerState(lm), [i,m,r,l] = st.ext;
+  if (st.fwd > 0.45 && st.bunch < 0.6) return "ch";
+  if (!i && !m && !r && !l) return "lips";
+  if (st.touching) return ["f","tip","r","back"][st.near];
+  return { "1100":"s", "1110":"sh", "0100":"th", "1000":"l" }[(i?1:0)+""+(m?1:0)+(r?1:0)+(l?1:0)] || "open";
+}
+
+// ---------- coaching sentences ----------
+const FINGERS = ["index", "middle", "ring", "little"];
+const WANT_FINGERS = { lips:[0,0,0,0], s:[1,1,0,0], sh:[1,1,1,0], th:[0,1,0,0], l:[1,0,0,0] };
+const WANT_TOUCH = { f:0, tip:1, r:2, back:3 };
+function coachVowel(v){
+  if (!S.voice || !S.feat) return "Show me your vowel hand.";
+  const t = templateOf(v, P), F = S.feat;
+  const d = { ap:(F.ap-t.ap)/SCALE.ap, curl:(F.curl-t.curl)/SCALE.curl, spread:(F.spread-t.spread)/SCALE.spread };
+  const k = Object.keys(d).sort((a,b) => Math.abs(d[b]) - Math.abs(d[a]))[0];
+  if (Math.abs(d[k]) < 0.8) return "Nearly there. Hold it nice and steady.";
+  return { ap: d.ap > 0 ? "Bring your thumb closer to your fingertips." : "Move your thumb further away from your fingers.",
+           curl: d.curl > 0 ? "Curl your fingers over a little more." : "Straighten your fingers a little.",
+           spread: d.spread > 0 ? "Bring your fingers closer together." : "Spread your fingers wider apart." }[k];
+}
+function coachArt(c){
+  if (!S.art) return "Show me your strong hand.";
+  const st = fingerState(S.art);
+  if (c === "ch") return st.fwd < 0.45 ? "Point your fingertips straight at the camera." : "Bunch your fingertips closer together.";
+  if (c in WANT_TOUCH) {
+    const want = WANT_TOUCH[c];
+    if (st.touching && st.near !== want) return `Your thumb is on your ${FINGERS[st.near]} finger. Move it to your ${FINGERS[want]} fingertip.`;
+    return `Bring your thumb right onto the tip of your ${FINGERS[want]} finger.`;
+  }
+  const want = WANT_FINGERS[c];
+  if (c === "lips") { const up = st.ext.findIndex(e => e); return up >= 0 ? `Curl your ${FINGERS[up]} finger down too, into a fist.` : "Keep the fist closed."; }
+  if (st.touching) return "Move your thumb away from your fingertips.";
+  for (let i=0;i<4;i++) {
+    if (want[i] && !st.ext[i]) return `Lift your ${FINGERS[i]} finger straight up.`;
+    if (!want[i] && st.ext[i]) return `Fold your ${FINGERS[i]} finger down.`;
+  }
+  return "Nearly there. Hold it still.";
+}
+
+// ---------- sound ----------
+let A = null;
+function setupAudio(){
+  const ac = new (window.AudioContext||window.webkitAudioContext)();
+  const buf = ac.createBuffer(1, ac.sampleRate*2, ac.sampleRate), d = buf.getChannelData(0);
+  for (let i=0;i<d.length;i++) d[i]=Math.random()*2-1;
+  const noise = () => { const n = ac.createBufferSource(); n.buffer = buf; n.loop = true; n.start(); return n; };
+  const gain = v => { const g = ac.createGain(); g.gain.value = v; return g; };
+  const filt = (type,f,Q=1) => { const b = ac.createBiquadFilter(); b.type=type; b.frequency.value=f; b.Q.value=Q; return b; };
+  const master = gain(2.4), osc = ac.createOscillator(); osc.type = "sawtooth"; osc.frequency.value = 120; osc.start();
+  const voiceGain = gain(0), tilt = filt("lowpass", 2800, 0.7); osc.connect(tilt).connect(voiceGain);
+  const aspGain = gain(0); noise().connect(aspGain);
+  const source = gain(1); voiceGain.connect(source); aspGain.connect(source);
+  const mouth = gain(1);
+  const formants = [[500,1],[1450,0.6],[2500,0.3]].map(([f,g]) => { const bp = filt("bandpass", f, f/90); source.connect(bp).connect(gain(g)).connect(mouth); return bp; });
+  mouth.connect(master);
+  const nasalGain = gain(0); voiceGain.connect(filt("lowpass",420,0.9)).connect(nasalGain).connect(master);
+  const fricBP = filt("bandpass",6000,1.5), fricGain = gain(0); noise().connect(filt("highpass",1200,0.7)).connect(fricBP).connect(fricGain).connect(master);
+  const burstBP = filt("bandpass",2000,1), burstGain = gain(0); noise().connect(burstBP).connect(burstGain).connect(master);
+  const comp = ac.createDynamicsCompressor(); master.connect(comp).connect(ac.destination);
+  A = { ac, osc, tilt, voiceGain, aspGain, mouth, formants, nasalGain, fricBP, fricGain, burstBP, burstGain };
+}
+function applyVoice(){
+  const v = P.voice || { pitch:118, fscale:1, tone:2800 };
+  if (v.harm) { const re = new Float32Array(v.harm.length+1), im = new Float32Array(v.harm.length+1); v.harm.forEach((h,k)=>im[k+1]=h); A.osc.setPeriodicWave(A.ac.createPeriodicWave(re, im)); }
+  else A.osc.type = "sawtooth";
+  A.tilt.frequency.value = v.tone || 2800;
+  return v;
+}
+const glide = (p, v, t=0.02) => p.setTargetAtTime(v, A.ac.currentTime, t);
+function burst(a, strong){
+  const c = CLOSE[a], t = A.ac.currentTime, g = A.burstGain.gain, len = c.len || 0.05;
+  A.burstBP.frequency.setValueAtTime(c.burst, t); A.burstBP.Q.setValueAtTime(c.Q, t);
+  g.cancelScheduledValues(t); g.setValueAtTime(0, t); g.linearRampToValueAtTime(strong ? 1 : 0.45, t+0.004); g.exponentialRampToValueAtTime(0.0001, t + (strong ? len : len*0.5));
+}
+function puff(level, len){
+  const t = A.ac.currentTime, g = A.aspGain.gain;
+  g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.linearRampToValueAtTime(level, t+0.01); g.linearRampToValueAtTime(0, t+len);
+}
+function chime(){
+  const ac = A.ac, t = ac.currentTime;
+  [1046.5, 1568].forEach((f,i) => {   // a soft bell: two quiet sine tones that fade
+    const o = ac.createOscillator(), g = ac.createGain(); o.type = "sine"; o.frequency.value = f;
+    g.gain.setValueAtTime(0, t+i*0.12); g.gain.linearRampToValueAtTime(0.07, t+i*0.12+0.01); g.gain.exponentialRampToValueAtTime(0.0001, t+i*0.12+1.2);
+    o.connect(g).connect(ac.destination); o.start(t+i*0.12); o.stop(t+i*0.12+1.3);
+  });
+}
+
+// ---------- camera and tracker ----------
+let tracker = null, stream = null, running = false, lastT = -1, P = {}, card = null, steps = [], stepI = 0, done = false;
+const S = {};
+const video = $("pcam"), view = $("pview"), vctx = view.getContext("2d"), dctx = $("pdemo").getContext("2d");
+function say(t){ $("pstatus").textContent = t; }
+function explain(e){
+  const local = !/^https?:$/.test(location.protocol), phone = /Android|iPhone|iPad/i.test(navigator.userAgent);
+  if (local && phone) return "Phones won't let a downloaded file use the camera. Open Handspeak from its web address.";
+  return { NotAllowedError:"The camera was blocked. Allow it for this site in your browser, then press Try this again.",
+           NotFoundError:"I can't find a camera on this device.", NotReadableError:"The camera is busy. Close any other app using it, then try again.",
+           NoTracker:"The camera works, but the hand tracker wouldn't download. Check you're online, then try again." }[e && e.name] || ("Couldn't start: " + (e && e.message || e));
+}
+async function startCamera(){
+  if (!A) setupAudio();
+  A.ac.resume();
+  if (!stream) {
+    say("Asking to use your camera. Look for the pop-up and press Allow.");
+    stream = await navigator.mediaDevices.getUserMedia({ video:{ facingMode:"user", width:{ideal:640}, height:{ideal:480} }, audio:false });
+    video.srcObject = stream; await video.play();
+  }
+  if (!tracker) {
+    say("Loading the hand tracker…");
+    let mod; try { mod = await import(BUNDLE); } catch { throw { name:"NoTracker" }; }
+    const files = await mod.FilesetResolver.forVisionTasks(WASM);
+    const mk = delegate => mod.HandLandmarker.createFromOptions(files, { baseOptions:{ modelAssetPath:MODEL, delegate }, runningMode:"VIDEO", numHands:2 });
+    try { tracker = await mk("GPU"); } catch { tracker = await mk("CPU"); }
+  }
+}
+function stopCamera(){
+  running = false;
+  if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; video.srcObject = null; }
+  if (A) { glide(A.voiceGain.gain, 0); glide(A.nasalGain.gain, 0); glide(A.fricGain.gain, 0); }
+}
+
+// ---------- open and close the window ----------
+window.openPractice = async (c) => {
+  card = c; P = load(); steps = stepsFor(c) || [];
+  $("ptitle").textContent = "Try: " + c.v; $("phint").textContent = c.hint;
+  const chips = $("pchips"); chips.innerHTML = "";
+  (c.sounds || []).forEach((snd, i) => {
+    if (i) { const pl = document.createElement("span"); pl.className = "plus"; pl.textContent = "+"; chips.appendChild(pl); }
+    const ch = document.createElement("span"); ch.className = "chip"; ch.textContent = snd; chips.appendChild(ch);
+  });
+  $("practice").hidden = false; $("pdone").hidden = true; $("pclose").focus();
+  reset();
+  try {
+    await startCamera();
+    if (!P.base) say("Hold your vowel hand up, relaxed and open, for a moment so I can set your resting point.");
+    else say("Copy the little hands. I'll tell you if something needs changing.");
+    running = true; requestAnimationFrame(tick);
+  } catch (e) { say(explain(e)); }
+};
+function close(){ $("practice").hidden = true; stopCamera(); }
+$("pclose").onclick = close; $("pback").onclick = close;
+$("pagain").onclick = () => { $("pdone").hidden = true; reset(); say("Go again whenever you're ready."); };
+document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("practice").hidden) close(); });
+
+function reset(){
+  stepI = 0; done = false;
+  Object.assign(S, { voice:null, art:null, feat:null, size:0, breath:0, best:"uh", match:{}, f1:500, f2:1450, pitch:120,
+    trail:[], velHist:[], yTrail:[], artShape:"open", prevArt:"open", prevBest:"uh", hold:0, lastJab:0, lastFlick:0,
+    ended:false, endY:0, wrongSince:0, tipAt:0, stepStart:performance.now(), yMin:1, yMax:0, restFrames:[], ooAt:0 });
+  [...$("pchips").querySelectorAll(".chip")].forEach(ch => ch.classList.remove("on","done"));
+  markChip();
+}
+function markChip(){
+  const chips = [...$("pchips").querySelectorAll(".chip")];
+  chips.forEach((ch, j) => { const st = steps.findIndex(s => s.c === j); ch.classList.toggle("done", st >= 0 && st < stepI); ch.classList.toggle("on", steps[stepI] && steps[stepI].c === j); });
+}
+
+// ---------- every frame ----------
+function tick(){
+  if (!running) return;
+  if (video.currentTime !== lastT && tracker) {
+    lastT = video.currentTime;
+    const now = performance.now(), res = tracker.detectForVideo(video, now);
+    let voice = null, art = null;
+    const strongRight = (P.strong || "right") === "right";
+    for (const lm of res.landmarks || []) {
+      const onRight = (1 - lm.reduce((s,p)=>s+p.x,0)/lm.length) >= 0.5;
+      if (onRight === strongRight) { if (!art) art = lm; } else { if (!voice) voice = lm; }
+    }
+    S.voice = voice; S.art = art;
+    if (!done) update(now);
+  }
+  draw();
+  requestAnimationFrame(tick);
+}
+
+function readHands(now){
+  // vowel hand: shape, breath (push towards the camera), pitch, and how fast it moves
+  if (S.voice) {
+    const lm = S.voice, size = palm(lm), f = features(lm);
+    S.size = S.size ? lerp(S.size, size, 0.5) : size;
+    if (!P.base) {   // no resting point measured yet: take one from a steady hand
+      S.restFrames.push(size); if (S.restFrames.length > 30) S.restFrames.shift();
+      const avg = S.restFrames.reduce((a,b)=>a+b,0)/S.restFrames.length;
+      if (S.restFrames.length >= 30 && S.restFrames.every(x => Math.abs(x-avg)/avg < 0.05)) { P.base = avg; say("Got it. Now copy the little hands."); }
+    }
+    const ratio = P.base ? S.size / P.base : 1;
+    S.breath = P.base ? lerp(S.breath, clamp((ratio - 1.04) / 0.30), 0.5) : 0;
+    S.trail = S.trail.filter(([t]) => now - t < 160); S.trail.push([now, ratio, f.ap]);
+    const o = S.trail[0], sp = (now - o[0]) / 1000;
+    S.pushV = sp > 0.08 ? (ratio - o[1]) / sp : 0; S.openV = sp > 0.08 ? (f.ap - o[2]) / sp : 0;
+    S.velHist = S.velHist.filter(([t]) => now - t < 350); S.velHist.push([now, S.pushV, S.openV]);
+    S.feat = S.feat ? mixShape(S.feat, f, 0.5) : f;
+    let best = "uh", bm = -1, w = {}, sum = 0;
+    for (const k of VK) {
+      const t = templateOf(k, P), F = S.feat;
+      const d = Math.hypot((F.ap-t.ap)/SCALE.ap, (F.curl-t.curl)/SCALE.curl, (F.spread-t.spread)/SCALE.spread), m = Math.exp(-d*d/2);
+      S.match[k] = m; if (m > bm) { bm = m; best = k; } w[k] = m*m*m + 1e-6; sum += w[k];
+    }
+    S.best = best;
+    S.f1 = lerp(S.f1, VK.reduce((s,k)=>s+VOWELS[k].f1*w[k],0)/sum, 0.4);
+    S.f2 = lerp(S.f2, VK.reduce((s,k)=>s+VOWELS[k].f2*w[k],0)/sum, 0.4);
+    const vp = (P.voice && P.voice.pitch) || 118;
+    S.pitch = lerp(vp*1.35, vp*0.78, clamp((lm[9].y - 0.15)/0.7));
+    S.wy = lm[0].y; S.pal = palm(lm);
+    S.yTrail = S.yTrail.filter(([t]) => now - t < 140); S.yTrail.push([now, S.wy]);
+    const y0 = S.yTrail[0], ysp = (now - y0[0]) / 1000;
+    S.down = ysp > 0.07 ? (S.wy - y0[1]) / S.pal / ysp : 0; S.drop = (S.wy - y0[1]) / S.pal;
+  } else { S.breath = lerp(S.breath, 0, 0.3); S.feat = null; }
+  S.artShape = S.art ? consShape(S.art) : "open";
+}
+
+// Events that happen in an instant
+function events(now){
+  const E = {};
+  const jabbing = S.velHist.some(([,pv]) => pv > 1.2);
+  if (jabbing && now - S.lastJab > 400) { E.jab = true; S.lastJab = now; }
+  E.jabbing = jabbing;
+  if (S.best === "oo") S.ooAt = now;
+  if (S.prevBest === "oo" && S.best !== "oo") { E.leftOo = true; E.spring = S.velHist.some(([,,ov]) => ov > 3.5); }
+  if (S.voice && S.down > 4 && S.drop > 0.35 && now - S.lastFlick > 500) { E.flick = true; S.lastFlick = now; S.ended = true; S.endY = S.wy; }
+  else if (S.ended && S.voice && (S.wy < S.endY - 0.3*S.pal || S.breath < 0.05)) S.ended = false;
+  if (CLOSE[S.prevArt] && !CLOSE[S.artShape] && S.art) E.release = S.prevArt;
+  return E;
+}
+
+function sound(E){
+  const a = S.artShape, br = S.breath, t = A.ac.currentTime;
+  let voice = clamp(br/0.6), open = 1, nasal = 0, fric = 0, f1 = S.f1, f2 = S.f2, f3 = 2500 + (S.f2-1450)*0.15;
+  if (card && VOWELS[card.v] && S.voice && !P.base) voice = 0.6;   // let them hear vowels even before breath is set
+  if (CLOSE[a]) { open = 0; nasal = a === "ch" ? 0 : clamp(br/0.6)*0.9; }
+  if (FRIC[a]) { const strong = br >= 0.45; open = strong ? 0.08 : 0.25; fric = FRIC[a].g * clamp(br/0.5) * (strong ? 1.6 : 0.7); if (strong) voice = 0; glide(A.fricBP.frequency, FRIC[a].f, 0.01); glide(A.fricBP.Q, FRIC[a].Q, 0.01); }
+  if (APPROX[a]) { f1 = APPROX[a].f1; f2 = APPROX[a].f2; f3 = APPROX[a].f3; }
+  if (E.release) { burst(E.release, E.jabbing); if (E.jabbing) { S.holdVoice = t + 0.07; puff(0.6, 0.09); } }
+  else if (E.jab && !CLOSE[a]) puff(0.55, 0.12);
+  if (t < (S.holdVoice || 0)) voice = 0;
+  if (S.ended) { voice = 0; nasal = 0; fric = 0; }
+  const fs = (P.voice && P.voice.fscale) || 1;
+  glide(A.voiceGain.gain, voice*0.7, S.ended ? 0.004 : 0.015); glide(A.mouth.gain, open, 0.008);
+  glide(A.nasalGain.gain, nasal, 0.015); glide(A.fricGain.gain, fric, 0.015); glide(A.osc.frequency, S.pitch, 0.05);
+  const [b1,b2,b3] = A.formants;
+  glide(b1.frequency, f1*fs); glide(b1.Q, f1/80); glide(b2.frequency, f2*fs); glide(b2.Q, f2/100); glide(b3.frequency, f3*fs);
+}
+
+function coachLater(fn){
+  const now = performance.now();
+  if (!S.wrongSince) S.wrongSince = now;
+  if (now - S.wrongSince > 1300 && now - S.tipAt > 900) { const t = fn(); if (t) say(t); S.tipAt = now; }
+}
+function tell(t){ say(t); S.tipAt = performance.now(); S.wrongSince = performance.now(); }
+function pass(){
+  stepI++; S.hold = 0; S.wrongSince = 0; S.stepStart = performance.now(); markChip();
+  if (stepI >= steps.length) {
+    done = true; chime(); $("pdone").hidden = false; say("");
+    glide(A.voiceGain.gain, 0, 0.1); glide(A.nasalGain.gain, 0); glide(A.fricGain.gain, 0);
+    $("pback").focus();
+  }
+}
+
+function update(now){
+  readHands(now);
+  const E = events(now);
+  sound(E);
+  const st = steps[stepI]; if (!st) return;
+  const a = S.artShape, br = S.breath, openArt = !CLOSE[a] && !FRIC[a] && !APPROX[a];
+  const needBase = ["breath","jab","pitch","flick","hum","fric","approx","vowelB","release","spring","closeFlick"].includes(st.k);
+  if (needBase && !P.base) { S.prevArt = a; S.prevBest = S.best; return; }
+  const holdFor = (ok, n, tip) => { S.hold = ok ? S.hold + 1 : Math.max(0, S.hold - 2); if (S.hold >= n) pass(); else if (!ok) coachLater(tip); else S.wrongSince = 0; };
+  switch (st.k) {
+    case "vowel":  holdFor(S.voice && S.best === st.v && S.match[st.v] > 0.4, 26, () => coachVowel(st.v)); break;
+    case "vowelB": holdFor(S.voice && S.best === st.v && S.match[st.v] > 0.3 && br > 0.15 && openArt && !S.ended, 6,
+                     () => !openArt ? "Open your strong hand to let the vowel through." : br <= 0.15 ? "Keep your vowel hand pushed forward so there's breath." : "Now " + st.v + ": " + coachVowel(st.v)); break;
+    case "breath": holdFor(S.voice && br > 0.5, 22, () => S.voice ? (br < 0.5 ? "Push your vowel hand closer to the camera." : "") : "Show me your vowel hand."); break;
+    case "jab":    if (E.jab && S.voice) pass(); else coachLater(() => S.voice ? "Jab your vowel hand towards the camera, quickly, then bring it back." : "Show me your vowel hand."); break;
+    case "spring":
+      if (E.leftOo) { if (E.spring && br > 0.15) pass(); else tell(br <= 0.15 ? "Keep your hand pushed forward so there's breath as you open." : "Spring your hand open faster, straight from the round oo."); }
+      else if (S.best !== "oo") coachLater(() => S.voice ? "Start with your vowel hand in a round oo, fingertips to your thumb." : "Show me your vowel hand.");
+      break;
+    case "pitch":
+      if (S.voice && br > 0.15) { S.yMin = Math.min(S.yMin, S.wy); S.yMax = Math.max(S.yMax, S.wy); }
+      if (S.yMax - S.yMin > 0.18) pass();
+      else coachLater(() => !S.voice ? "Show me your vowel hand." : br <= 0.15 ? "Push your hand forward so it makes a sound, then move it slowly up and down." : S.yMax - S.yMin < 0.08 ? "Slowly raise your hand, then lower it." : "Now go the other way.");
+      break;
+    case "flick":
+      if (E.flick && br > 0.15) pass();
+      else coachLater(() => !S.voice ? "Show me your vowel hand." : br <= 0.15 ? "Push forward to make a sound first, then flick down to end it." : "Flick your hand down quickly and sharply.");
+      break;
+    case "shape":  holdFor(S.art && a === st.a, 20, () => coachArt(st.a)); break;
+    case "hum":    holdFor(S.art && a === st.a && br > 0.15, 10, () => a !== st.a ? "Make " + NAMES[st.a] + " with your strong hand. " + coachArt(st.a) : "Keep breathing with your vowel hand while it's closed. That makes the hum."); break;
+    case "approx": holdFor(S.art && a === st.a && br > 0.15, 10, () => a !== st.a ? coachArt(st.a) : "Push your vowel hand forward to breathe."); break;
+    case "fric":
+      if (S.art && a === st.a && br > 0.1) {
+        S.hold++;
+        if (S.hold >= 15) {
+          if ((br >= 0.45) === st.strong) pass();
+          else { S.hold = 0; tell(st.strong ? "That was a z. For s, push your vowel hand further forward for a stronger hiss." : "That was an s. For z, use a gentler breath: pull your vowel hand back a little."); }
+        }
+      } else { S.hold = 0; coachLater(() => a !== st.a ? coachArt(st.a) : "Push your vowel hand forward to breathe."); }
+      break;
+    case "release":
+      if (E.release === st.a) {
+        if (st.jab === E.jabbing && (st.jab || br > 0.1)) pass();
+        else tell(st.jab ? (br < 0.1 ? "Push your vowel hand forward as you open." : "Jab your vowel hand forward quickly, right as you open.") : (E.jabbing ? "That had a jab! Open gently, without the jab." : "Keep breathing, with your vowel hand pushed forward, as you open."));
+      } else if (a !== st.a) coachLater(() => "Start with " + NAMES[st.a] + " on your strong hand. " + coachArt(st.a));
+      break;
+    case "closeFlick":
+      if (a === st.a && E.flick) pass();
+      else if (E.flick) tell("Close your strong hand into " + NAMES[st.a] + " first, then flick down.");
+      else coachLater(() => a !== st.a ? "Close your strong hand into " + NAMES[st.a] + "." : "Now flick your vowel hand down quickly to end the word.");
+      break;
+  }
+  // a word that stalls starts again
+  if (card.sounds && stepI > 0 && now - S.stepStart > 6000) { stepI = 0; S.stepStart = now; markChip(); tell("Let's start that word again from the beginning."); }
+  S.prevArt = a; S.prevBest = S.best;
+}
+
+// ---------- drawing ----------
+function drawHand(lm, color, label){
+  const W = view.width, H = view.height;
+  vctx.fillStyle = color;
+  for (const p of lm) { vctx.beginPath(); vctx.arc((1-p.x)*W, p.y*H, 4, 0, Math.PI*2); vctx.fill(); }
+  vctx.font = "bold 14px system-ui"; vctx.textAlign = "center"; vctx.fillText(label, (1-lm[0].x)*W, lm[0].y*H + 22);
+}
+function draw(){
+  const W = view.width, H = view.height;
+  if (video.readyState >= 2) { vctx.save(); vctx.translate(W,0); vctx.scale(-1,1); vctx.drawImage(video,0,0,W,H); vctx.restore(); }
+  else { vctx.fillStyle = "#000"; vctx.fillRect(0,0,W,H); }
+  vctx.fillStyle = "rgba(10,12,16,0.55)"; vctx.fillRect(0,0,W,H);
+  if (S.voice) drawHand(S.voice, "#ffb454", "vowel hand");
+  if (S.art) drawHand(S.art, "#5ccfe6", "strong hand");
+  // breath meter
+  const bx = 18, by = H*0.25, bh = H*0.5;
+  vctx.fillStyle = "rgba(255,255,255,0.12)"; vctx.fillRect(bx,by,16,bh);
+  vctx.fillStyle = S.ended ? "#e88a9a" : "#ffb454"; vctx.fillRect(bx, by+bh*(1-S.breath), 16, bh*S.breath);
+  vctx.fillStyle = "#c9ced8"; vctx.font = "13px system-ui"; vctx.textAlign = "left"; vctx.fillText("breath", bx, by-8);
+  // what the hands are doing now
+  vctx.textAlign = "left"; vctx.font = "15px system-ui"; vctx.fillStyle = "#eef0f4";
+  vctx.fillText((S.voice ? "vowel: " + S.best : "vowel hand: not seen") + "   ·   " + (S.art ? "strong hand: " + (S.artShape === "open" ? "open" : NAMES[S.artShape]) : "strong hand: not seen"), 14, H - 16);
+  // progress for single moves that need holding
+  const st = steps[stepI];
+  if (st && ["vowel","breath","shape","hum","approx"].includes(st.k)) {
+    const need = { vowel:26, breath:22, shape:20, hum:10, approx:10 }[st.k];
+    vctx.lineWidth = 8; vctx.strokeStyle = "rgba(255,255,255,0.12)"; vctx.beginPath(); vctx.arc(W/2, H/2, 70, 0, Math.PI*2); vctx.stroke();
+    vctx.strokeStyle = "#7ee787"; vctx.beginPath(); vctx.arc(W/2, H/2, 70, -Math.PI/2, -Math.PI/2 + Math.PI*2*clamp(S.hold/need)); vctx.stroke();
+  }
+  if (card && window.HS) window.HS.drawCard({ c: card, ctx: dctx, chips: [], lit: -2 }, performance.now());
+}
+</script>
+
 </body>
 </html>
