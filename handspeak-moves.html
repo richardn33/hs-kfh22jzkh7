@@ -40,15 +40,15 @@
   .phead { display:flex; justify-content:space-between; align-items:start; gap:10px; }
   .phead h2 { margin:0; font-size:1.5rem; color:var(--ink); }
   .phead p { margin:2px 0 0; color:var(--muted); }
-  .pstage { position:relative; margin-top:10px; background:#000; border-radius:12px; overflow:hidden; aspect-ratio:4/3; }
+  .pstage { position:relative; display:grid; margin-top:10px; background:#000; border-radius:12px; overflow:hidden; }
   .pstage video { display:none; }
-  #pview { width:100%; height:100%; display:block; }
+  #pview { grid-area:1/1; align-self:start; width:100%; height:auto; aspect-ratio:4/3; display:block; }
   #pdemo { position:absolute; right:10px; top:10px; width:30%; height:auto; background:rgba(24,27,34,.9); border-radius:10px; }
   #pchips { margin-top:10px; }
   #pchips .chip { font-size:1.2rem; padding:4px 12px; }
   #pchips .chip.done { background:#7ee787; color:#0b2410; }
   #pstatus { margin:8px 0 0; color:var(--muted); min-height:1.5em; }
-  #pdone { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; background:rgba(15,17,21,.82); text-align:center; }
+  #pdone { grid-area:1/1; position:relative; padding:16px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; background:rgba(15,17,21,.82); text-align:center; }
   #pdone[hidden] { display:none; }
   .tick { width:120px; height:120px; border-radius:50%; background:#2ea043; display:flex; align-items:center; justify-content:center; animation:pop .35s ease-out; }
   @keyframes pop { from { transform:scale(.4); opacity:0 } to { transform:scale(1); opacity:1 } }
