@@ -112,6 +112,7 @@
     <div class="layer" id="lDone" hidden>
       <h2 id="doneTitle">Lesson complete</h2>
       <p id="doneText"></p>
+      <div id="lrate"></div>
       <div class="row">
         <button class="big" id="again">Do it again</button>
         <button class="big alt" id="next">Next lesson</button>
@@ -325,6 +326,7 @@ $("ownUse").onclick = () => ownVoice && chooseVoice(ownVoice);
 $("changeVoice").onclick = () => { if (!landmarker) return; voiceReturn = lessonIdx; showLayer("lVoice"); setPanel("Your voice", "Choose how you'll sound."); };
 
 function chooseVoice(v){
+  log("voice", { kind: v.harm ? "own recording" : "preset", name: v.harm ? "" : v.name, pitch: v.pitch });
   saved.voice = { name:v.name, pitch:v.pitch, fscale:v.fscale, tone:v.tone, harm:v.harm }; persist();
   applyWave(v);
   showLayer(null);
@@ -409,7 +411,13 @@ function previewVoice(v){
   });
 }
 
+// ---- feedback data: how long each item takes and which tips came up ----
+const log = (ev, d) => window.HSLog && window.HSLog.event(ev, d);
+let itemStart = performance.now(), lessonStart = performance.now(), itemTips = [], skipping = false;
+function noteTip(t){ if (t && itemTips[itemTips.length-1] !== t && itemTips.length < 12) itemTips.push(t); }
+function itemLabel(it){ return it.v || it.m || (it.seq && it.seq.join(">")) || it.c; }
 function goLesson(i){
+  itemStart = lessonStart = performance.now(); itemTips = [];
   lessonIdx = i; itemIdx = 0; hold = 0; results = []; coachClear();
   buildNav(); $("lDone").hidden = true; $("lHand").hidden = true;
   const L = LESSONS[i]; setPanel(L.title, L.text); renderSteps();
@@ -417,6 +425,8 @@ function goLesson(i){
 }
 function nextItem(){
   const L = LESSONS[lessonIdx];
+  if (L.items && L.items[itemIdx]) log(skipping ? "item_skipped" : "item_done", { lesson:L.id, item:itemLabel(L.items[itemIdx]), ms:Math.round(performance.now()-itemStart), tips:itemTips });
+  skipping = false; itemStart = performance.now(); itemTips = [];
   itemIdx++; hold = 0; seqStep = 0; seqStart = 0; coachClear(); S.wCheck = 0; S.fricHold = 0;
   renderSteps();
   if (itemIdx >= L.items.length) finishLesson();
@@ -429,12 +439,14 @@ function finishLesson(){
   if (L.id === "cons") t = "That's every consonant shape. Next, put both hands together for moving sounds.";
   if (L.id === "moves") t = "That's the training done. Now try the main Handspeak page, then read a poem in the poem challenge.";
   $("doneText").textContent = t;
+  log("lesson_done", { lesson:L.id, ms:Math.round(performance.now()-lessonStart) });
+  if (window.HSLog) window.HSLog.rate($("lrate"), { lesson:L.id });
   $("next").hidden = lessonIdx >= LESSONS.length - 1;
   $("lDone").hidden = false;
 }
 $("again").onclick = () => goLesson(lessonIdx);
 $("next").onclick = () => goLesson(Math.min(lessonIdx+1, LESSONS.length-1));
-$("skip").onclick = () => { if (lessonIdx > 0 && $("lDone").hidden) { const L = LESSONS[lessonIdx]; if (itemIdx < L.items.length) nextItem(); } };
+$("skip").onclick = () => { if (lessonIdx > 0 && $("lDone").hidden) { const L = LESSONS[lessonIdx]; if (itemIdx < L.items.length) { skipping = true; nextItem(); } } };
 
 // ---------- audio ----------
 let A;
@@ -615,6 +627,8 @@ function update(){
         if (next) measureStep(next);
         else {
           saved.measured = shapesFromMeasure(measured.rest, measured.wide, measured.round); persist();
+          const rnd = o => ({ ap:+o.ap.toFixed(3), curl:+o.curl.toFixed(3), spread:+o.spread.toFixed(3) });
+          log("measured", { base:+saved.base.toFixed(4), open:rnd(measured.rest), wide:rnd(measured.wide), round:rnd(measured.round) });
           measure = null; setupStep = "done"; buildNav();
           goLesson(1);
         }
@@ -689,7 +703,7 @@ function coachClear(){ wrongSince = 0; tip = ""; }
 function coachLater(fn){
   const now = performance.now();
   if (!wrongSince) wrongSince = now;
-  if (now - wrongSince > 1300 && now - tipAt > 700) { tip = fn() || ""; tipAt = now; }
+  if (now - wrongSince > 1300 && now - tipAt > 700) { tip = fn() || ""; tipAt = now; noteTip(tip); }
 }
 function coachVowel(v){
   if (!S.voice || !S.feat) return "";
@@ -745,7 +759,7 @@ function moveDone(m){
   if (m === "b" || m === "p") demo("lips"); else if (m === "z" || m === "s") demo("s");
   setTimeout(() => { S.waiting = false; ding(); nextItem(); }, 700);
 }
-function say(t){ tip = t; tipAt = performance.now(); wrongSince = performance.now(); }
+function say(t){ tip = t; tipAt = performance.now(); wrongSince = performance.now(); noteTip(t); }
 function updateMoves(it, now){
   const shape = S.art ? consShape(S.art) : "none"; S.artShape = shape;
   if (now > demoUntil) { glide(A.voiceGain.gain, clamp(S.breath/0.6)*0.5); setFormants(S.f1, S.f2); glide(A.osc.frequency, S.pitch, 0.05); }
@@ -1003,5 +1017,6 @@ function draw(){
 
 buildNav();
 </script>
+<script src="hs-log.js"></script>
 </body>
 </html>

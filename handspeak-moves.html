@@ -86,6 +86,7 @@
       <div id="pdone" hidden>
         <div class="tick"><svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
         <p>You did it!</p>
+        <div id="prate"></div>
         <div class="prow"><button class="close" id="pagain">Try again</button><button class="big" id="pback">Back to the moves</button></div>
       </div>
     </div>
@@ -504,7 +505,7 @@ window.openPractice = async (c) => {
     const ch = document.createElement("span"); ch.className = "chip"; ch.textContent = snd; chips.appendChild(ch);
   });
   $("practice").hidden = false; $("pdone").hidden = true; $("pclose").focus();
-  reset();
+  reset(); mlog("try_open", { move:c.v });
   try {
     await startCamera();
     if (!P.base) say("Hold your vowel hand up, relaxed and open, for a moment so I can set your resting point.");
@@ -512,7 +513,10 @@ window.openPractice = async (c) => {
     running = true; requestAnimationFrame(tick);
   } catch (e) { say(explain(e)); }
 };
-function close(){ $("practice").hidden = true; stopCamera(); }
+function close(){
+  if (card && !done && performance.now() - S.t0 > 3000) mlog("try_gaveup", { move:card.v, ms:Math.round(performance.now()-S.t0), step:stepI, of:steps.length, tips:S.tips, wrongs:S.wrongs });
+  $("practice").hidden = true; stopCamera();
+}
 $("pclose").onclick = close; $("pback").onclick = close;
 $("pagain").onclick = () => { $("pdone").hidden = true; reset(); say("Go again whenever you're ready."); };
 document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("practice").hidden) close(); });
@@ -521,7 +525,8 @@ function reset(){
   stepI = 0; done = false;
   Object.assign(S, { voice:null, art:null, feat:null, size:0, breath:0, best:"uh", match:{}, f1:500, f2:1450, pitch:120,
     trail:[], velHist:[], yTrail:[], artShape:"open", prevArt:"open", prevBest:"uh", hold:0, lastJab:0, lastFlick:0,
-    ended:false, endY:0, wrongSince:0, tipAt:0, stepStart:performance.now(), yMin:1, yMax:0, restFrames:[], ooAt:0 });
+    ended:false, endY:0, wrongSince:0, tipAt:0, stepStart:performance.now(), yMin:1, yMax:0, restFrames:[], ooAt:0,
+    t0:performance.now(), tips:[], wrongs:[] });
   [...$("pchips").querySelectorAll(".chip")].forEach(ch => ch.classList.remove("on","done"));
   markChip();
 }
@@ -620,13 +625,16 @@ function sound(E){
 function coachLater(fn){
   const now = performance.now();
   if (!S.wrongSince) S.wrongSince = now;
-  if (now - S.wrongSince > 1300 && now - S.tipAt > 900) { const t = fn(); if (t) say(t); S.tipAt = now; }
+  if (now - S.wrongSince > 1300 && now - S.tipAt > 900) { const t = fn(); if (t) { say(t); if (S.tips[S.tips.length-1] !== t && S.tips.length < 12) S.tips.push(t); } S.tipAt = now; }
 }
-function tell(t){ say(t); S.tipAt = performance.now(); S.wrongSince = performance.now(); }
+function tell(t){ say(t); S.tipAt = performance.now(); S.wrongSince = performance.now(); if (S.wrongs.length < 12) S.wrongs.push(t); }
+const mlog = (ev, d) => window.HSLog && window.HSLog.event(ev, d);
 function pass(){
   stepI++; S.hold = 0; S.wrongSince = 0; S.stepStart = performance.now(); markChip();
   if (stepI >= steps.length) {
     done = true; chime(); $("pdone").hidden = false; say("");
+    mlog("try_done", { move:card.v, ms:Math.round(performance.now()-S.t0), tips:S.tips, wrongs:S.wrongs });
+    if (window.HSLog) window.HSLog.rate($("prate"), { move:card.v });
     glide(A.voiceGain.gain, 0, 0.1); glide(A.nasalGain.gain, 0); glide(A.fricGain.gain, 0);
     $("pback").focus();
   }
@@ -722,5 +730,6 @@ function draw(){
 }
 </script>
 
+<script src="hs-log.js"></script>
 </body>
 </html>

@@ -444,7 +444,9 @@ function update(now){
         const n = calib.frames.length, avg = { ap:0, curl:0, spread:0 };
         for (const fr of calib.frames) { avg.ap += fr.ap/n; avg.curl += fr.curl/n; avg.spread += fr.spread/n; }
         saved.taught[VOWELS[calib.i].s] = avg; persist(); refreshTaught();
-        toast(`Got your “${VOWELS[calib.i].s}”`); calib = null;
+        toast(`Got your “${VOWELS[calib.i].s}”`);
+        if (window.HSLog) { const d = VOWELS[calib.i].shape; window.HSLog.event("taught", { vowel:VOWELS[calib.i].s, mine:{ ap:+avg.ap.toFixed(3), curl:+avg.curl.toFixed(3), spread:+avg.spread.toFixed(3) }, usual:d }); }
+        calib = null;
       }
     }
     const m = VOWELS.map(v => {
@@ -528,9 +530,17 @@ function update(now){
 }
 
 function flash(txt){ if (!txt) return; S.flash = txt; S.flashUntil = performance.now() + 450; sound(txt); }
+// ---- feedback data: vowels people re-teach, and how many of each sound they make ----
+const soundCounts = {}; let sessionStart = performance.now();
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "hidden" || !window.HSLog) return;
+  const secs = Math.round((performance.now() - sessionStart) / 1000);
+  if (secs > 5) window.HSLog.event("session", { secs, sounds: Object.assign({}, soundCounts) });
+  for (const k in soundCounts) delete soundCounts[k]; sessionStart = performance.now();
+});
 // Every sound made, in order, for pages that listen (like the poem challenge)
 let lastSound = "";
-function sound(tok){ if (!tok) return; lastSound = tok; if (window.onSound) window.onSound(tok); }
+function sound(tok){ if (!tok) return; lastSound = tok; soundCounts[tok] = (soundCounts[tok] || 0) + 1; if (window.onSound) window.onSound(tok); }
 
 // ---------- drawing ----------
 function drawHand(lm, color, label){
@@ -615,7 +625,8 @@ const SAME = { b:"B",p:"B", d:"D",t:"D", g:"G",k:"G", n:"N",ng:"N", m:"M", r:"R"
                ee:"I",eh:"I",ih:"I", ah:"A",uh:"A", aw:"O", oo:"U" };
 const same = (a,b) => (SAME[a]||a) === (SAME[b]||b);
 
-let lineIdx = 0, heard = [], busy = false;
+let lineIdx = 0, heard = [], busy = false, lineStart = performance.now(), poemStart = performance.now();
+const plog = (ev, d) => window.HSLog && window.HSLog.event(ev, d);
 const linesEl = document.getElementById("lines"), guideEl = document.getElementById("guide"), heardEl = document.getElementById("heard");
 
 function targetOf(i){ return POEM.lines[i].sounds.split("|").map(w => w.trim().split(/\s+/)); }
@@ -664,6 +675,8 @@ window.onSound = tok => {
 
 function lineDone(){
   busy = true;
+  plog("poem_line", { line:lineIdx+1, ms:Math.round(performance.now()-lineStart), strict:document.getElementById("strict").value, sounds:heard.length });
+  lineStart = performance.now();
   const el = linesEl.children[lineIdx]; el.classList.add("ok");
   chime();
   setTimeout(() => {
@@ -673,10 +686,12 @@ function lineDone(){
   }, 900);
 }
 function finish(){
+  plog("poem_done", { ms:Math.round(performance.now()-poemStart) });
   guideEl.innerHTML = `<div id="finish"><p>You read the first verse of The Tyger!</p><button class="ghost" id="again">Read it again</button></div>`;
-  document.getElementById("again").onclick = () => { lineIdx = 0; heard = []; renderLines(); renderGuide(); };
+  if (window.HSLog) { const r = document.createElement("div"); r.style.marginTop = "12px"; guideEl.querySelector("#finish").appendChild(r); window.HSLog.rate(r, { poem:"tyger" }); }
+  document.getElementById("again").onclick = () => { lineIdx = 0; heard = []; lineStart = poemStart = performance.now(); renderLines(); renderGuide(); };
 }
-function restartLine(){ heard = []; heardEl.textContent = "You made: "; renderGuide(); }
+function restartLine(){ plog("poem_restart", { line:lineIdx+1 }); heard = []; heardEl.textContent = "You made: "; renderGuide(); }
 document.getElementById("restart").onclick = restartLine;
 document.addEventListener("keydown", e => { if (e.key === "r" || e.key === "R") restartLine(); });
 
@@ -694,5 +709,6 @@ function chime(){
 }
 renderLines(); renderGuide();
 </script>
+<script src="hs-log.js"></script>
 </body>
 </html>

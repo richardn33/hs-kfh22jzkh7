@@ -407,7 +407,9 @@ function update(now){
         const n = calib.frames.length, avg = { ap:0, curl:0, spread:0 };
         for (const fr of calib.frames) { avg.ap += fr.ap/n; avg.curl += fr.curl/n; avg.spread += fr.spread/n; }
         saved.taught[VOWELS[calib.i].s] = avg; persist(); refreshTaught();
-        toast(`Got your “${VOWELS[calib.i].s}”`); calib = null;
+        toast(`Got your “${VOWELS[calib.i].s}”`);
+        if (window.HSLog) { const d = VOWELS[calib.i].shape; window.HSLog.event("taught", { vowel:VOWELS[calib.i].s, mine:{ ap:+avg.ap.toFixed(3), curl:+avg.curl.toFixed(3), spread:+avg.spread.toFixed(3) }, usual:d }); }
+        calib = null;
       }
     }
     const m = VOWELS.map(v => {
@@ -491,9 +493,17 @@ function update(now){
 }
 
 function flash(txt){ if (!txt) return; S.flash = txt; S.flashUntil = performance.now() + 450; sound(txt); }
+// ---- feedback data: vowels people re-teach, and how many of each sound they make ----
+const soundCounts = {}; let sessionStart = performance.now();
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "hidden" || !window.HSLog) return;
+  const secs = Math.round((performance.now() - sessionStart) / 1000);
+  if (secs > 5) window.HSLog.event("session", { secs, sounds: Object.assign({}, soundCounts) });
+  for (const k in soundCounts) delete soundCounts[k]; sessionStart = performance.now();
+});
 // Every sound made, in order, for pages that listen (like the poem challenge)
 let lastSound = "";
-function sound(tok){ if (!tok) return; lastSound = tok; if (window.onSound) window.onSound(tok); }
+function sound(tok){ if (!tok) return; lastSound = tok; soundCounts[tok] = (soundCounts[tok] || 0) + 1; if (window.onSound) window.onSound(tok); }
 
 // ---------- drawing ----------
 function drawHand(lm, color, label){
@@ -564,5 +574,6 @@ function draw(){
   ctx.stroke();
 }
 </script>
+<script src="hs-log.js"></script>
 </body>
 </html>
