@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Handspeak: all the moves</title>
+<style>
+  :root { --bg:#0f1115; --panel:#181b22; --panel2:#20242d; --ink:#eef0f4; --muted:#9aa3b2; --voice:#ffb454; --art:#5ccfe6; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 system-ui, sans-serif; }
+  main { max-width:1100px; margin:0 auto; padding:16px; }
+  header { display:flex; flex-wrap:wrap; align-items:end; justify-content:space-between; gap:12px; margin-bottom:8px; }
+  h1 { margin:0; font-size:1.6rem; }
+  .sub { margin:0; color:var(--muted); }
+  .controls { display:flex; flex-wrap:wrap; gap:8px; }
+  button { font:inherit; font-weight:600; border:0; cursor:pointer; border-radius:999px; padding:9px 16px; background:var(--panel2); color:var(--ink); font-size:.92rem; min-height:44px; }
+  button.on { background:var(--ink); color:var(--bg); }
+  a.back { color:var(--muted); }
+  h2 { font-size:1.1rem; margin:22px 0 4px; }
+  .voice h2 { color:var(--voice); } .art h2 { color:var(--art); } .both h2 { color:var(--ink); }
+  .lead { color:var(--muted); margin:0 0 10px; font-size:.95rem; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(100%, 160px), 1fr)); gap:10px; }
+  .card { background:var(--panel); border-radius:12px; padding:10px 12px 12px; }
+  .card canvas { width:100%; height:auto; display:block; background:#12151b; border-radius:10px; }
+  .top { display:flex; align-items:baseline; justify-content:space-between; gap:6px; margin-top:8px; }
+  .v { font-size:1.3rem; font-weight:700; }
+  .voice .v { color:var(--voice); } .art .v { color:var(--art); }
+  .w { color:var(--muted); font-size:.85rem; }
+  .card p { margin:4px 0 0; font-size:.9rem; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>All the moves</h1>
+      <p class="sub">Every Handspeak sound, moving. Copy the hands. <a class="back" href="index.html">Back to Handspeak</a></p>
+    </div>
+    <div class="controls">
+      <button id="hand">Strong hand: right</button>
+      <button id="slow">Slow motion</button>
+    </div>
+  </header>
+  <div id="sections"></div>
+</main>
+
+<script>
+{
+const clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v)), lerp=(a,b,t)=>a+(b-a)*t;
+const STORE = "handvoice.v3";
+let saved = { strong:"right" };
+try { saved = Object.assign(saved, JSON.parse(localStorage.getItem(STORE) || "{}")); } catch {}
+function persist(){ try { const all = JSON.parse(localStorage.getItem(STORE) || "{}"); all.strong = saved.strong; localStorage.setItem(STORE, JSON.stringify(all)); } catch {} }
+
+// ---------- hand shapes (the same as the training page) ----------
+const POSE = {
+  oo:{ ext:[.45,.45,.45,.45], spread:.6, thumb:0, pinch:1, pf:0 }, aw:{ ext:[.65,.65,.6,.6], spread:.8, thumb:.2 },
+  uh:{ ext:[.8,.8,.8,.8], spread:1, thumb:.3 }, ah:{ ext:[1,1,1,1], spread:1.2, thumb:.6 },
+  eh:{ ext:[1,1,1,1], spread:1.8, thumb:.8 }, ih:{ ext:[1,1,1,1], spread:2.15, thumb:.9 }, ee:{ ext:[1,1,1,1], spread:2.5, thumb:1 },
+  open:{ ext:[1,1,1,1], spread:1.3, thumb:.8 }, lips:{ ext:[0,0,0,0], spread:.8, thumb:0 },
+  tip:{ ext:[1,1,1,1], spread:1, thumb:.4, pinch:1, pf:1 }, back:{ ext:[1,1,1,1], spread:1, thumb:.4, pinch:1, pf:3 },
+  f:{ ext:[1,1,1,1], spread:1, thumb:.4, pinch:1, pf:0 }, r:{ ext:[1,1,1,1], spread:1, thumb:.4, pinch:1, pf:2 },
+  s:{ ext:[1,1,0,0], spread:.6, thumb:0 }, sh:{ ext:[1,1,1,0], spread:.6, thumb:0 }, th:{ ext:[0,1,0,0], spread:.6, thumb:0 },
+  l:{ ext:[1,0,0,0], spread:.6, thumb:0 }, ch:{ ext:[.6,.6,.6,.6], spread:.3, thumb:.2, fwd:1 },
+};
+const poseOf = k => Object.assign({ pinch:0, pf:0, fwd:0 }, POSE[k]);
+function mixPose(a, b, t){
+  const o = {}; for (const k of ["spread","thumb","pinch","fwd"]) o[k] = lerp(a[k], b[k], t);
+  o.ext = a.ext.map((e,i) => lerp(e, b.ext[i], t)); o.pf = b.pinch > a.pinch ? b.pf : a.pf; return o;
+}
+function handPose(o){
+  const P = Array.from({length:21}, () => ({x:0,y:0}));
+  const mcpX=[-0.3,-0.1,0.1,0.3], base=[-0.12,-0.04,0.04,0.12], mcpY=[1.0,1.0,0.97,0.9];
+  const L=[[0.42,0.25,0.2],[0.47,0.28,0.22],[0.44,0.26,0.2],[0.34,0.2,0.18]];
+  for (let f=0; f<4; f++){
+    const i=5+4*f, mcp={x:mcpX[f], y:-mcpY[f]};
+    const a=base[f]*o.spread*3, d={x:Math.sin(a), y:-Math.cos(a)};
+    const pS={x:mcp.x+d.x*L[f][0], y:mcp.y+d.y*L[f][0]}, dS={x:pS.x+d.x*L[f][1], y:pS.y+d.y*L[f][1]}, tS={x:dS.x+d.x*L[f][2], y:dS.y+d.y*L[f][2]};
+    const pC={x:mcp.x, y:mcp.y-0.3}, dC={x:mcp.x, y:mcp.y-0.2}, tC={x:mcp.x, y:-0.6};
+    const e=o.ext[f], m=(A,B)=>({x:B.x+(A.x-B.x)*e, y:B.y+(A.y-B.y)*e});
+    P[i]=mcp; P[i+1]=m(pS,pC); P[i+2]=m(dS,dC); P[i+3]=m(tS,tC);
+    if (o.fwd) for (const j of [1,2,3]) { P[i+j].x = mcp.x + (P[i+j].x-mcp.x)*(1-0.75*o.fwd) - (mcp.x+0.03)*0.6*o.fwd*j/3; P[i+j].y = mcp.y + (P[i+j].y-mcp.y)*(1-0.75*o.fwd); }
+  }
+  P[1]={x:-0.25, y:-0.25}; P[2]={x:-0.45, y:-0.45};
+  P[4]={x:-(0.55+0.4*o.thumb), y:-(0.75-0.1*o.thumb)};
+  if (o.pinch) { const t=P[8+4*o.pf]; P[4]={x:P[4].x+(t.x-0.03-P[4].x)*o.pinch, y:P[4].y+(t.y+0.03-P[4].y)*o.pinch}; }
+  P[3]={x:(P[2].x+P[4].x)/2, y:(P[2].y+P[4].y)/2};
+  return P;
+}
+const BONES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+
+// ---------- every move ----------
+// A move is a loop of key frames. v = vowel hand shape, a = strong hand shape,
+// vs = how far the vowel hand is pushed towards the camera (breath), vy = how far it has moved down,
+// d = seconds the move into that frame takes (short means quick).
+const vowel = k => [ {v:"open", vs:.85, d:.6}, {v:k, vs:1.05, d:.6}, {v:k, vs:1.08, d:1.4}, {v:k, vs:.85, d:.5} ];
+const stopMove = k => [ {a:"open", d:.6}, {a:k, d:.6}, {a:k, d:.8}, {a:"open", d:.35}, {a:"open", d:.6} ];
+const holdMove = k => [ {a:"open", d:.6}, {a:k, d:.6}, {a:k, d:1.4} ];
+const SECTIONS = [
+  { cls:"voice", title:"Vowel hand: vowels", lead:"The shape of your weaker hand picks the vowel, like the shape of your mouth.", cards:[
+    { v:"oo", w:"boot",   hint:"Closed, round hand: fingertips to the thumb.", f:vowel("oo") },
+    { v:"aw", w:"law",    hint:"Loose C shape, fingers curved.", f:vowel("aw") },
+    { v:"uh", w:"about",  hint:"Relaxed and half open.", f:vowel("uh") },
+    { v:"ah", w:"father", hint:"Open hand, fingers straight.", f:vowel("ah") },
+    { v:"eh", w:"bed",    hint:"Open and starting to spread.", f:vowel("eh") },
+    { v:"ih", w:"sit",    hint:"Open and spread, nearly as wide as ee.", f:vowel("ih") },
+    { v:"ee", w:"see",    hint:"Wide hand, fingers stretched apart.", f:vowel("ee") },
+  ]},
+  { cls:"voice", title:"Vowel hand: breath and movement", lead:"Pushing towards the camera is your breath. How you move it shapes the sound.", cards:[
+    { v:"breathe", w:"louder, softer", hint:"Push forward to breathe out. The further you push, the louder. Pull back to stop.",
+      f:[ {v:"ah", vs:.8, d:.6}, {v:"ah", vs:1.25, d:1.0}, {v:"ah", vs:1.25, d:1.0}, {v:"ah", vs:.8, d:.8} ] },
+    { v:"h", w:"hat", hint:"A quick jab forward gives a sudden puff of air.",
+      f:[ {v:"ah", vs:.85, d:.6}, {v:"ah", vs:.85, d:.6}, {v:"ah", vs:1.25, d:.1}, {v:"ah", vs:1.2, d:.9}, {v:"ah", vs:.85, d:.5} ] },
+    { v:"w", w:"we", hint:"Start in a round oo, then spring the hand open into the next vowel.",
+      f:[ {v:"oo", vs:1.05, d:.6}, {v:"oo", vs:1.05, d:.8}, {v:"ee", vs:1.05, d:.12}, {v:"ee", vs:1.05, d:1.0} ] },
+    { v:"pitch", w:"higher, lower", hint:"Raise the hand for a higher voice, lower it for a deeper one. Move slowly.",
+      f:[ {v:"ah", vs:1.05, vy:0, d:.6}, {v:"ah", vs:1.05, vy:-.35, d:1.2}, {v:"ah", vs:1.05, vy:.35, d:1.6}, {v:"ah", vs:1.05, vy:0, d:1.0} ] },
+    { v:"end", w:"stop sharply", hint:"A quick, short flick down ends a sound. Lift the hand to go again.",
+      f:[ {v:"ah", vs:1.1, vy:0, d:.6}, {v:"ah", vs:1.1, vy:0, d:.9}, {v:"ah", vs:1.1, vy:.45, d:.12}, {v:"ah", vs:1.1, vy:.45, d:.9}, {v:"ah", vs:1.1, vy:0, d:.6} ] },
+  ]},
+  { cls:"art", title:"Strong hand: consonants", lead:"Your strong hand does the tongue, teeth and lips. A relaxed open hand lets the vowel through.", cards:[
+    { v:"m b p",  w:"lips shut", hint:"A fist. Hum for m. Open it for b, or open it with a jab for p.", f:stopMove("lips") },
+    { v:"n d t",  w:"tongue tip", hint:"Thumb on the middle fingertip. Hum for n. Open for d, or with a jab for t.", f:stopMove("tip") },
+    { v:"ng g k", w:"back of tongue", hint:"Thumb on the little fingertip. Hum for ng. Open for g, or with a jab for k.", f:stopMove("back") },
+    { v:"ch j",   w:"teeth and tongue", hint:"Fingers bunched, pointing at the camera. Open with a jab for ch, gently for j.", f:stopMove("ch") },
+    { v:"s z",    w:"a hiss", hint:"Index and middle up together. Strong breath for s, gentle for z.", f:holdMove("s") },
+    { v:"sh zh",  w:"shoe, measure", hint:"Index, middle and ring up, little finger down.", f:holdMove("sh") },
+    { v:"th",     w:"thin, this", hint:"Middle finger up on its own: the tongue between the teeth.", f:holdMove("th") },
+    { v:"f v",    w:"teeth on lip", hint:"Thumb on the index fingertip. Strong breath for f, gentle for v.", f:holdMove("f") },
+    { v:"l",      w:"tongue up", hint:"Index finger up on its own.", f:holdMove("l") },
+    { v:"r",      w:"tongue back", hint:"Thumb on the ring fingertip, then spring open into the vowel.", f:stopMove("r") },
+  ]},
+  { cls:"both", title:"Both hands together", lead:"Most sounds need both hands at once. Watch how they move together.", cards:[
+    { v:"b", w:"bat", hint:"Fist, then open it gently while you keep breathing.",
+      f:[ {v:"ah", vs:1, a:"open", d:.6}, {v:"ah", vs:1.05, a:"lips", d:.6}, {v:"ah", vs:1.05, a:"lips", d:.6}, {v:"ah", vs:1.08, a:"open", d:.45}, {v:"ah", vs:1.08, a:"open", d:.8} ] },
+    { v:"p", w:"pat", hint:"Fist, then open it with a quick jab of the vowel hand.",
+      f:[ {v:"ah", vs:.85, a:"open", d:.6}, {v:"ah", vs:.85, a:"lips", d:.6}, {v:"ah", vs:.85, a:"lips", d:.6}, {v:"ah", vs:1.25, a:"open", d:.1}, {v:"ah", vs:1.25, a:"open", d:.8} ] },
+    { v:"t", w:"tea", hint:"Thumb on the middle fingertip, then open it with a jab.",
+      f:[ {v:"ee", vs:.85, a:"open", d:.6}, {v:"ee", vs:.85, a:"tip", d:.6}, {v:"ee", vs:.85, a:"tip", d:.6}, {v:"ee", vs:1.25, a:"open", d:.1}, {v:"ee", vs:1.25, a:"open", d:.8} ] },
+    { v:"ch", w:"chair", hint:"Fingers bunched towards the camera, then open with a jab.",
+      f:[ {v:"eh", vs:.85, a:"open", d:.6}, {v:"eh", vs:.85, a:"ch", d:.6}, {v:"eh", vs:.85, a:"ch", d:.6}, {v:"eh", vs:1.25, a:"open", d:.1}, {v:"eh", vs:1.25, a:"open", d:.8} ] },
+    { v:"z", w:"zoo", hint:"The s shape with a gentle breath.",
+      f:[ {v:"oo", vs:.85, a:"open", d:.6}, {v:"oo", vs:.97, a:"s", d:.6}, {v:"oo", vs:.97, a:"s", d:1.3} ] },
+    { v:"s", w:"sun", hint:"The s shape with a strong breath.",
+      f:[ {v:"uh", vs:.85, a:"open", d:.6}, {v:"uh", vs:1.25, a:"s", d:.6}, {v:"uh", vs:1.25, a:"s", d:1.3} ] },
+  ]},
+];
+
+// ---------- build the page ----------
+const host = document.getElementById("sections"), cards = [];
+for (const S of SECTIONS) {
+  const sec = document.createElement("section"); sec.className = S.cls;
+  sec.innerHTML = `<h2>${S.title}</h2><p class="lead">${S.lead}</p><div class="grid"></div>`;
+  const grid = sec.querySelector(".grid");
+  for (const c of S.cards) {
+    const el = document.createElement("div"); el.className = "card";
+    el.innerHTML = `<canvas width="300" height="240"></canvas><div class="top"><span class="v"></span><span class="w"></span></div><p></p>`;
+    el.querySelector(".v").textContent = c.v; el.querySelector(".w").textContent = c.w; el.querySelector("p").textContent = c.hint;
+    grid.appendChild(el);
+    cards.push({ c, ctx: el.querySelector("canvas").getContext("2d"), el });
+  }
+  host.appendChild(sec);
+}
+
+const handBtn = document.getElementById("hand"), slowBtn = document.getElementById("slow");
+let slow = false;
+const showHand = () => handBtn.textContent = "Strong hand: " + saved.strong;
+showHand();
+handBtn.onclick = () => { saved.strong = saved.strong === "right" ? "left" : "right"; persist(); showHand(); };
+slowBtn.onclick = () => { slow = !slow; slowBtn.classList.toggle("on", slow); };
+
+// Only animate the cards on screen
+const visible = new Set();
+const io = new IntersectionObserver(es => es.forEach(e => e.isIntersecting ? visible.add(e.target) : visible.delete(e.target)));
+cards.forEach(k => io.observe(k.el));
+
+function drawCard(k, now){
+  const { c, ctx } = k, Dw = 300, Dh = 240, F = c.f;
+  ctx.clearRect(0,0,Dw,Dh);
+  const total = F.reduce((s,f) => s + f.d, 0);
+  let t = (now/1000 * (slow ? 0.4 : 1)) % total, i = 0;
+  while (t > F[i].d) { t -= F[i].d; i++; }
+  const prev = F[(i - 1 + F.length) % F.length], cur = F[i];
+  const kk = t / cur.d, e = kk*kk*(3-2*kk);
+  const voiceLeft = saved.strong === "right";
+  const both = !!(cur.v && cur.a);
+  const draw1 = (who, size, xc) => {
+    const keyA = who === "v" ? prev.v : prev.a, keyB = who === "v" ? cur.v : cur.a;
+    if (!keyB) return;
+    const pose = mixPose(poseOf(keyA || keyB), poseOf(keyB), e);
+    const vs = who === "v" ? lerp(prev.vs || 1, cur.vs || 1, e) : 1;
+    const vy = who === "v" ? lerp(prev.vy || 0, cur.vy || 0, e) : 0;
+    const P = handPose(pose), userLeft = who === "v" ? voiceLeft : !voiceLeft, flip = userLeft ? -1 : 1;
+    const sc = size * vs, wy = Dh - 46 + vy * size;
+    const X = p => xc + p.x*sc*flip, Y = p => wy + p.y*sc;
+    ctx.strokeStyle = who === "v" ? "#ffb454" : "#5ccfe6"; ctx.lineWidth = 4.5; ctx.lineCap = "round";
+    for (const [a,b] of BONES) { ctx.beginPath(); ctx.moveTo(X(P[a]),Y(P[a])); ctx.lineTo(X(P[b]),Y(P[b])); ctx.stroke(); }
+    ctx.fillStyle = "#eef0f4"; for (const p of [P[4],P[8],P[12],P[16],P[20]]) { ctx.beginPath(); ctx.arc(X(p),Y(p),4,0,Math.PI*2); ctx.fill(); }
+    ctx.fillStyle = "#9aa3b2"; ctx.font = "13px system-ui"; ctx.textAlign = "center";
+    ctx.fillText(who === "v" ? "vowel hand" : "strong hand", xc, Dh - 10);
+    if (pose.fwd > 0.5) ctx.fillText("pointing at you", xc, Dh - 26);
+  };
+  if (both) { draw1("v", 62, voiceLeft ? 78 : 222); draw1("a", 62, voiceLeft ? 222 : 78); }
+  else draw1(cur.v ? "v" : "a", 92, Dw/2);
+  // Breath meter for the vowel hand
+  if (cur.v) {
+    const b = clamp((lerp(prev.vs || 1, cur.vs || 1, e) - 0.8) / 0.45);
+    ctx.fillStyle = "rgba(255,255,255,0.12)"; ctx.fillRect(Dw-20, 20, 8, 120);
+    ctx.fillStyle = "#ffb454"; ctx.fillRect(Dw-20, 20 + 120*(1-b), 8, 120*b);
+  }
+  if (cur.d < 0.2 && kk < 1) { ctx.fillStyle = "#ffb454"; ctx.font = "bold 15px system-ui"; ctx.textAlign = "left"; ctx.fillText("quick!", 12, 24); }
+}
+function loop(now){ for (const k of cards) if (visible.has(k.el)) drawCard(k, now); requestAnimationFrame(loop); }
+requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>
