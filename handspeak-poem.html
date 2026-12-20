@@ -1,0 +1,686 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Handspeak: read a poem</title>
+<style>
+  :root { --bg:#0f1115; --panel:#181b22; --panel2:#20242d; --ink:#eef0f4; --muted:#9aa3b2; --voice:#ffb454; --art:#5ccfe6; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 system-ui, sans-serif; }
+  main { max-width:1000px; margin:0 auto; padding:16px; }
+  header { display:flex; flex-wrap:wrap; align-items:end; justify-content:space-between; gap:12px; margin-bottom:12px; }
+  h1 { margin:0; font-size:1.6rem; }
+  .sub { margin:0; color:var(--muted); }
+  .controls { display:flex; flex-wrap:wrap; gap:8px; }
+  #stage { position:relative; background:#000; border-radius:12px; overflow:hidden; aspect-ratio:4/3; }
+  video { display:none; }
+  canvas { width:100%; height:100%; display:block; }
+  #overlay { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:12px; background:rgba(15,17,21,.88); text-align:center; padding:16px; }
+  #overlay[hidden] { display:none; }
+  button { font:inherit; font-weight:600; border:0; cursor:pointer; border-radius:999px; }
+  #start { padding:12px 22px; background:var(--voice); color:#1a1205; }
+  #start:disabled { opacity:.6; cursor:wait; }
+  .ghost { padding:8px 14px; background:var(--panel2); color:var(--ink); font-size:.9rem; }
+  .ghost:hover { background:#2a2f3a; }
+  #status { color:var(--muted); margin:0; max-width:46ch; }
+  #toast { position:absolute; left:50%; top:16px; transform:translateX(-50%); background:rgba(24,27,34,.95); padding:8px 16px; border-radius:999px; font-weight:600; pointer-events:none; opacity:0; transition:opacity .2s; }
+  #toast.show { opacity:1; }
+  .cols { display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-top:16px; }
+  h2 { font-size:1rem; margin:0 0 4px; }
+  .cols .voice h2 { color:var(--voice); } .cols .art h2 { color:var(--art); }
+  .lead { color:var(--muted); font-size:.92rem; margin:0 0 10px; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .card { background:var(--panel); border-radius:10px; padding:10px 12px; border:2px solid transparent; transition:border-color .1s; }
+  .voice .card.on { border-color:var(--voice); } .art .card.on { border-color:var(--art); }
+  .card .top { display:flex; align-items:baseline; justify-content:space-between; gap:6px; }
+  .card .v { font-size:1.25rem; font-weight:700; }
+  .voice .card .v { color:var(--voice); } .art .card .v { color:var(--art); }
+  .card .w { color:var(--muted); font-size:.85rem; }
+  .card p { margin:4px 0 8px; font-size:.88rem; }
+  .bar { height:5px; background:#2a2f3a; border-radius:3px; overflow:hidden; margin-bottom:8px; }
+  .bar i { display:block; height:100%; width:0; background:var(--voice); }
+  .teach { padding:5px 11px; background:var(--panel2); color:var(--ink); font-size:.82rem; }
+  .teach.taught { outline:1px solid var(--voice); }
+  .foot { color:var(--muted); font-size:.88rem; margin:10px 0 0; }
+  @media (max-width:760px) { .cols { grid-template-columns:1fr; } }
+  .duo { display:grid; grid-template-columns:3fr 2fr; gap:16px; align-items:start; }
+  @media (max-width:900px) { .duo { grid-template-columns:1fr; } }
+  #poem { background:var(--panel); border-radius:12px; padding:16px; }
+  .ptop { display:flex; flex-wrap:wrap; justify-content:space-between; gap:10px; align-items:start; }
+  .ptop h2 { margin:0; font-size:1.3rem; color:var(--ink); }
+  .by { color:var(--muted); font-size:.9rem; }
+  .pctl { display:flex; flex-wrap:wrap; gap:8px; align-items:center; color:var(--muted); font-size:.9rem; }
+  .pctl select { font:inherit; background:var(--panel2); color:var(--ink); border:0; border-radius:8px; padding:4px 8px; }
+  #lines { margin:14px 0; max-height:240px; overflow:auto; scroll-behavior:smooth; }
+  .line { font-family:Georgia, serif; font-size:1.15rem; color:#5b6270; padding:6px 10px; border-radius:8px; transition:all .25s; }
+  .line.done { color:var(--muted); }
+  .line.now { color:var(--ink); font-size:1.6rem; background:var(--panel2); }
+  .line.ok { background:#1f3a24; color:#7ee787; }
+  .glabel { margin:0 0 6px; color:var(--muted); font-size:.85rem; }
+  #guide { display:flex; flex-wrap:wrap; gap:4px 14px; }
+  .word { display:flex; gap:3px; }
+  .chip { padding:2px 7px; border-radius:6px; background:var(--panel2); color:var(--muted); font-weight:600; font-size:.9rem; }
+  .chip.hit { background:var(--art); color:#06191d; }
+  #heard { color:var(--muted); font-size:.9rem; margin:12px 0 0; min-height:1.4em; }
+  #finish { text-align:center; padding:10px 0; }
+  #finish p { font-size:1.2rem; color:#7ee787; margin:0 0 10px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>Handspeak: read a poem</h1>
+      <p class="sub">Read each line with your hands. Get it right and it lights up and moves on.</p>
+    </div>
+    <div class="controls">
+      <button class="ghost" id="hand">Strong hand: right</button>
+      <button class="ghost" id="rest">Set resting distance (space)</button>
+      <button class="ghost" id="reset">Reset taught vowels</button>
+    </div>
+  </header>
+
+  <div class="duo">
+  <div id="stage">
+    <video id="cam" playsinline muted></video>
+    <canvas id="view" width="640" height="480"></canvas>
+    <div id="toast"></div>
+    <div id="overlay">
+      <button id="start">Start camera and sound</button>
+      <p id="status">Use headphones so the mic doesn't pick up the voice. Works best in Chrome. Sit back a little so both hands are in view.</p>
+    </div>
+  </div>
+
+  <section id="poem">
+    <div class="ptop">
+      <div><h2 id="ptitle">The Tyger</h2><span class="by">William Blake, 1794</span></div>
+      <div class="pctl">
+        <label>How strict <select id="strict"><option value="0.5">Easy</option><option value="0.7" selected>Medium</option><option value="0.9">Hard</option></select></label>
+        <button class="ghost" id="restart">Start this line again (R)</button>
+      </div>
+    </div>
+    <div id="lines"></div>
+    <p class="glabel">Sounds in this line</p>
+    <div id="guide"></div>
+    <p id="heard">You made: </p>
+  </section>
+  </div>
+
+  <div class="cols">
+    <section class="voice">
+      <h2>Vowel hand: shape and breath</h2>
+      <p class="lead">The shape picks the vowel. Push the hand towards the camera to breathe out, and the further you push, the louder it gets. A quick jab gives a sudden puff, like an "h". For "w", start in a round "oo" and spring the hand open into the next vowel. Pull back to stop. Raise it or lower it to change pitch.</p>
+      <div class="grid" id="vowels"></div>
+    </section>
+    <section class="art">
+      <h2>Strong hand: tongue, teeth and lips</h2>
+      <p class="lead">Middle finger is the tongue, the fingers either side are the teeth, the little finger is the back of the mouth. A relaxed open hand lets the vowel through.</p>
+      <div class="grid" id="cons"></div>
+    </section>
+  </div>
+  <p class="foot">Stops (b/p, d/t, g/k): hold the shape, then open it. Open it gently for b, d, g. Open it with a jab of the vowel hand for p, t, k, because in English those come with a puff of air. Keep breathing while you hold the shape to hum m, n, ng. Hold a vowel shape and press Teach (or keys 1 to 6) so it learns your hands. Taught shapes are kept in this browser.</p>
+</main>
+
+<script type="module">
+// The hand tracker is loaded after the camera is allowed, so a slow or failed download can't stop the camera being asked for
+let FilesetResolver, HandLandmarker;
+const BUNDLE = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+const CAMERA = { video:{ facingMode:"user", width:{ ideal:640 }, height:{ ideal:480 } }, audio:false };
+function explain(e){
+  const inFrame = window.top !== window;
+  // A downloaded file opened on a phone is never allowed the camera, whatever the phone's settings say
+  const localFile = !/^https?:$/.test(location.protocol), phone = /Android|iPhone|iPad/i.test(navigator.userAgent);
+  if (localFile && phone && e && e.name !== "NoTracker")
+    return "Phones won't let a downloaded file use the camera, even when the camera is allowed in settings. Open it on a laptop in Chrome, or from a web address (https).";
+  switch (e && e.name) {
+    case "NoCamera": return "This page can't use the camera here. Download the file and open it in Chrome, not in a preview.";
+    case "NotAllowedError": case "SecurityError":
+      return inFrame ? "The camera is blocked in this preview. Download the file and open it in Chrome."
+                     : "The camera was blocked. Click the camera or padlock icon next to the web address, choose Allow, then press Start again.";
+    case "NotFoundError": case "OverconstrainedError": return "I can't find a camera on this device.";
+    case "NotReadableError": return "The camera is busy. Close any other app or tab using it, then press Start again.";
+    case "NoTracker": return "The camera works, but the hand tracker wouldn't download. Check you're online, then press Start again.";
+    default: return "Couldn't start: " + (e && e.message || e) + ". Download the file, open it in Chrome and allow the camera.";
+  }
+}
+async function openCamera(setStatus){
+  if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw { name:"NoCamera" };
+  setStatus("Asking to use your camera. Look for the pop-up and press Allow.");
+  return navigator.mediaDevices.getUserMedia(CAMERA);
+}
+async function loadTracker(){
+  try { ({ FilesetResolver, HandLandmarker } = await import(BUNDLE)); } catch { throw { name:"NoTracker" }; }
+}
+
+const WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
+const MODEL = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
+
+// ---------- vowels (vowel hand) ----------
+// ap = thumb-to-fingertip gap, curl = how straight the fingers are, spread = index-to-little-finger width
+const VOWELS = [
+  { s:"oo", w:"boot",   f1:300, f2:870,  hint:"Closed, round hand: fingertips to the thumb.", shape:{ ap:0.05, curl:1.42, spread:0.91 } },
+  { s:"aw", w:"law",    f1:580, f2:880,  hint:"Loose C shape, fingers curved.",               shape:{ ap:0.49, curl:1.70, spread:1.13 } },
+  { s:"uh", w:"about",  f1:500, f2:1450, hint:"Relaxed and half open.",                       shape:{ ap:0.88, curl:1.94, spread:1.32 } },
+  { s:"ah", w:"father", f1:740, f2:1150, hint:"Open hand, fingers straight.",                 shape:{ ap:1.32, curl:2.22, spread:1.54 } },
+  { s:"eh", w:"bed",    f1:550, f2:1850, hint:"Open and starting to spread.",                 shape:{ ap:1.19, curl:2.20, spread:1.88 } },
+  { s:"ee", w:"see",    f1:280, f2:2250, hint:"Wide hand, fingers stretched apart.",          shape:{ ap:1.06, curl:2.17, spread:2.22 } },
+];
+const SCALE = { ap:0.32, curl:0.20, spread:0.28 };
+
+// ---------- consonant shapes (strong hand) ----------
+const CONS = {
+  open: { label:"open", say:"",         hint:"Relaxed open hand. The mouth is open and the vowel comes through.", kind:"open" },
+  lips: { label:"m b p", say:"m",       hint:"Fist: lips shut. Hum for m. Open for b, or open with a jab for p.", kind:"stop",
+          burst:{ f:900, Q:0.7 }, voiced:"b", unvoiced:"p" },
+  tip:  { label:"n d t", say:"n",       hint:"Thumb on middle fingertip: tongue tip behind the teeth. Hum for n. Open for d, or with a jab for t.", kind:"stop",
+          burst:{ f:4200, Q:1.0 }, voiced:"d", unvoiced:"t" },
+  back: { label:"ng g k", say:"ng",     hint:"Thumb on little fingertip: back of the tongue. Hum for ng. Open for g, or with a jab for k.", kind:"stop",
+          burst:{ f:2000, Q:1.6 }, voiced:"g", unvoiced:"k" },
+  s:    { label:"s z",  say:"s",  voicedSay:"z",  hint:"Index and middle up together: teeth close, tongue just behind. Strong breath for s, gentle breath for z.", kind:"fric", f:6500, Q:1.6, g:0.55 },
+  sh:   { label:"sh zh", say:"sh", voicedSay:"zh", hint:"Index, middle and ring up, little finger down. Strong breath for sh, gentle for the zh in \"measure\".", kind:"fric", f:2700, Q:1.3, g:0.55 },
+  th:   { label:"th",   say:"th", voicedSay:"dh", hint:"Middle finger alone: the tongue poking between the teeth. Strong breath for \"thin\", gentle for \"this\".", kind:"fric", f:4500, Q:0.35, g:0.16 },
+  f:    { label:"f v",  say:"f",  voicedSay:"v",  hint:"Thumb on index fingertip: top teeth on the bottom lip. Strong breath for f, gentle breath for v.", kind:"fric", f:5000, Q:0.45, g:0.22 },
+  ch:   { label:"ch j", say:"",   hint:"All fingers bunched and pointing at the camera: teeth and tongue together. Open with a jab for ch, gently for j.", kind:"stop",
+          burst:{ f:2900, Q:1.3, len:0.13 }, voiced:"j", unvoiced:"ch" },
+  l:    { label:"l",  say:"l",          hint:"Index finger alone up: tongue tip raised, air round the sides.", kind:"approx", f1:360, f2:1050, f3:2700 },
+  r:    { label:"r",  say:"r",          hint:"Thumb on ring fingertip: a tooth tapped down, the tongue pulled back. Spring open into the vowel.", kind:"approx", f1:420, f2:1150, f3:1650 },
+};
+const CONS_ORDER = ["open","lips","tip","back","ch","s","sh","th","f","l","r"];
+
+const STORE = "handvoice.v3";
+const clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v));
+const lerp=(a,b,t)=>a+(b-a)*t;
+
+// ---------- saved settings ----------
+let saved = { strong:"right", taught:{} };
+try { saved = Object.assign(saved, JSON.parse(localStorage.getItem(STORE) || "{}")); } catch {}
+function persist(){ try { localStorage.setItem(STORE, JSON.stringify(saved)); } catch {} }
+const templateOf = v => saved.taught[v.s] || (saved.measured && saved.measured[v.s]) || v.shape; // measured in the training page
+const VOICE = saved.voice || { name:"Warm", pitch:118, fscale:1, tone:2800 }; // chosen in the training page
+
+// ---------- page ----------
+const video = document.getElementById("cam");
+const canvas = document.getElementById("view");
+const ctx = canvas.getContext("2d");
+const overlay = document.getElementById("overlay");
+const startBtn = document.getElementById("start");
+const statusEl = document.getElementById("status");
+const toastEl = document.getElementById("toast");
+const handBtn = document.getElementById("hand");
+
+const vowelCards = VOWELS.map((v,i)=>{
+  const el = document.createElement("div"); el.className = "card";
+  el.innerHTML = `<div class="top"><span class="v">${v.s}</span><span class="w">“${v.w}”</span></div>
+    <p>${v.hint}</p><div class="bar"><i></i></div><button class="teach">Teach (${i+1})</button>`;
+  el.querySelector(".teach").onclick = () => teach(i);
+  document.getElementById("vowels").appendChild(el);
+  return { el, bar:el.querySelector(".bar i"), btn:el.querySelector(".teach") };
+});
+const consCards = {};
+for (const k of CONS_ORDER) {
+  const c = CONS[k], el = document.createElement("div"); el.className = "card";
+  el.innerHTML = `<div class="top"><span class="v">${c.label}</span></div><p>${c.hint}</p>`;
+  document.getElementById("cons").appendChild(el);
+  consCards[k] = el;
+}
+function refreshTaught(){ VOWELS.forEach((v,i)=>vowelCards[i].btn.classList.toggle("taught", !!saved.taught[v.s])); }
+refreshTaught();
+function refreshHandBtn(){ handBtn.textContent = "Strong hand: " + saved.strong; }
+refreshHandBtn();
+handBtn.onclick = () => { saved.strong = saved.strong === "right" ? "left" : "right"; persist(); refreshHandBtn(); };
+document.getElementById("reset").onclick = () => { saved.taught = {}; persist(); refreshTaught(); toast("Back to the default vowel shapes"); };
+document.getElementById("rest").onclick = () => setRest();
+document.addEventListener("keydown", e => {
+  if (e.code === "Space") { e.preventDefault(); setRest(); return; }
+  const n = parseInt(e.key,10); if (n>=1 && n<=VOWELS.length) teach(n-1);
+});
+
+let toastTimer;
+function toast(msg, ms=1800){ toastEl.textContent = msg; toastEl.classList.add("show"); clearTimeout(toastTimer); if (ms) toastTimer = setTimeout(()=>toastEl.classList.remove("show"), ms); }
+
+// ---------- audio ----------
+let A;
+function setupAudio(){
+  const ac = new (window.AudioContext||window.webkitAudioContext)();
+  const buf = ac.createBuffer(1, ac.sampleRate*2, ac.sampleRate);
+  const d = buf.getChannelData(0); for (let i=0;i<d.length;i++) d[i]=Math.random()*2-1;
+  const noise = () => { const n = ac.createBufferSource(); n.buffer = buf; n.loop = true; n.start(); return n; };
+  const gain = v => { const g = ac.createGain(); g.gain.value = v; return g; };
+  const filt = (type,f,Q=1) => { const b = ac.createBiquadFilter(); b.type=type; b.frequency.value=f; b.Q.value=Q; return b; };
+
+  const master = gain(3);
+  // Voice source and breath (aspiration)
+  const osc = ac.createOscillator(); osc.type="sawtooth"; osc.frequency.value=120; osc.start();
+  if (VOICE.harm) { // the colour of your own voice, taken from your recording in the training page
+    const real = new Float32Array(VOICE.harm.length+1), imag = new Float32Array(VOICE.harm.length+1);
+    VOICE.harm.forEach((h,k) => imag[k+1] = h);
+    osc.setPeriodicWave(ac.createPeriodicWave(real, imag));
+  }
+  const voiceGain = gain(0); osc.connect(filt("lowpass",VOICE.tone,0.7)).connect(voiceGain);
+  const aspGain = gain(0); noise().connect(aspGain);
+  const source = gain(1); voiceGain.connect(source); aspGain.connect(source);
+  // Vocal tract: three formants, then the mouth opening
+  const mouth = gain(1);
+  const formants = [[500,1],[1450,0.6],[2500,0.3]].map(([f,g])=>{
+    const bp = filt("bandpass", f, f/90); source.connect(bp).connect(gain(g)).connect(mouth); return bp;
+  });
+  mouth.connect(master);
+  // Nasal hum (m, n, ng): voice through the nose while the mouth is shut
+  const nasalGain = gain(0); voiceGain.connect(filt("lowpass",420,0.9)).connect(nasalGain).connect(master);
+  // Hiss (s, sh, f, th)
+  const fricBP = filt("bandpass", 6000, 1.5), fricGain = gain(0);
+  noise().connect(filt("highpass",1200,0.7)).connect(fricBP).connect(fricGain).connect(master);
+  // Release bursts (p, t, k...)
+  const burstBP = filt("bandpass", 2000, 1), burstGain = gain(0);
+  noise().connect(burstBP).connect(burstGain).connect(master);
+
+  const comp = ac.createDynamicsCompressor();
+  const analyser = ac.createAnalyser(); analyser.fftSize=2048; analyser.smoothingTimeConstant=0.7;
+  master.connect(comp); comp.connect(analyser); comp.connect(ac.destination);
+  A = { ac, osc, voiceGain, aspGain, mouth, formants, nasalGain, fricBP, fricGain, burstBP, burstGain, analyser };
+}
+const glide = (param, v, t=0.02) => param.setTargetAtTime(v, A.ac.currentTime, t);
+
+function puff(level, len){
+  const t = A.ac.currentTime, g = A.aspGain.gain;
+  g.cancelScheduledValues(t); g.setValueAtTime(g.value, t);
+  g.linearRampToValueAtTime(level, t+0.01); g.linearRampToValueAtTime(0, t+len);
+}
+function burst(c, strong){
+  const t = A.ac.currentTime, g = A.burstGain.gain;
+  A.burstBP.frequency.setValueAtTime(c.burst.f, t); A.burstBP.Q.setValueAtTime(c.burst.Q, t);
+  g.cancelScheduledValues(t); g.setValueAtTime(0, t);
+  g.linearRampToValueAtTime(strong ? 1.0 : 0.45, t+0.004);
+  const len = c.burst.len || 0.05;
+  g.exponentialRampToValueAtTime(0.0001, t + (strong ? len : len*0.5));
+}
+
+// ---------- tracking ----------
+let landmarker, lastVideoTime=-1;
+const S = {
+  voiceHand:null, artHand:null,
+  // vowel hand
+  feat:null, matches:VOWELS.map(()=>0), best:2, f1:500, f2:1450, pitch:120,
+  size:0, base:0, breath:0, ratio:1, prevRatio:1, prevT:0, vels:[], jabUntil:0, lastJab:0,
+  // strong hand
+  cons:"open", cand:"open", candN:0,
+  voiceHoldUntil:0, flash:"", flashUntil:0,
+};
+let calib = null;
+window.__hv = S; // for testing
+
+async function makeLandmarker(files, delegate){
+  return HandLandmarker.createFromOptions(files, { baseOptions:{ modelAssetPath:MODEL, delegate }, runningMode:"VIDEO", numHands:2 });
+}
+
+startBtn.onclick = async () => {
+  startBtn.disabled = true;
+  try {
+    if (!A) setupAudio();
+    const stream = await openCamera(t => statusEl.textContent = t);
+    video.srcObject = stream; await video.play(); A.ac.resume();
+    statusEl.textContent = "Camera on. Loading the hand tracker…";
+    await loadTracker();
+    const files = await FilesetResolver.forVisionTasks(WASM);
+    try { landmarker = await makeLandmarker(files, "GPU"); } catch { landmarker = await makeLandmarker(files, "CPU"); }
+    canvas.width = video.videoWidth || 640; canvas.height = video.videoHeight || 480;
+    overlay.hidden = true;
+    toast("Rest your vowel hand where it's comfy, then press space", 3500);
+    requestAnimationFrame(loop);
+  } catch (e) {
+    statusEl.textContent = explain(e);
+    startBtn.disabled = false;
+  }
+};
+
+const dist = (lm,a,b) => Math.hypot(lm[a].x-lm[b].x, lm[a].y-lm[b].y);
+const palm = lm => (dist(lm,0,9) + dist(lm,5,17)*1.1)/2 || 1e-3;
+
+function features(lm){
+  const p = palm(lm);
+  return {
+    ap: Math.min(dist(lm,4,8), dist(lm,4,12)) / p,
+    curl: [8,12,16,20].reduce((s,i)=>s+dist(lm,i,0),0)/4/p,
+    spread: dist(lm,8,20) / p,
+  };
+}
+
+// Strong hand: which consonant shape is it making?
+function consShape(lm){
+  const p = palm(lm);
+  const ext = [[8,6],[12,10],[16,14],[20,18]].map(([t,j]) => dist(lm,t,0) > dist(lm,j,0)*1.12);
+  const [i,m,r,l] = ext;
+  const fwd = (lm[0].z - [8,12,16,20].reduce((s,k)=>s+lm[k].z,0)/4) / p;
+  if (fwd > 0.45 && dist(lm,8,20)/p < 0.6) return "ch";
+  if (!i && !m && !r && !l) return "lips";
+  const touch = { f:dist(lm,4,8)/p, tip:dist(lm,4,12)/p, r:dist(lm,4,16)/p, back:dist(lm,4,20)/p };
+  const near = Object.entries(touch).sort((a,b)=>a[1]-b[1])[0];
+  if (near[1] < 0.32) return near[0];
+  const key = (i?1:0)+""+(m?1:0)+(r?1:0)+(l?1:0);
+  if (key === "1100") return "s";
+  if (key === "1110") return "sh";
+  if (key === "0100") return "th";
+  if (key === "1000") return "l";
+  return "open";
+}
+
+function setRest(){
+  if (!S.voiceHand) { toast("Show me your vowel hand first"); return; }
+  S.base = S.size; toast("Resting distance set");
+}
+
+function teach(i){
+  if (!landmarker) { toast("Start the camera first"); return; }
+  calib = { i, frames:[] };
+  toast(`Hold your “${VOWELS[i].s}” shape with your vowel hand…`, 0);
+}
+
+function loop(){
+  if (video.currentTime !== lastVideoTime) {
+    lastVideoTime = video.currentTime;
+    const res = landmarker.detectForVideo(video, performance.now());
+    let voiceHand=null, artHand=null;
+    for (const lm of res.landmarks || []) {
+      const onRight = (1 - lm.reduce((s,p)=>s+p.x,0)/lm.length) >= 0.5; // mirrored view
+      const isArt = saved.strong === "right" ? onRight : !onRight;
+      if (isArt) { if (!artHand) artHand = lm; } else { if (!voiceHand) voiceHand = lm; }
+    }
+    S.voiceHand = voiceHand; S.artHand = artHand;
+    update(performance.now());
+  }
+  draw();
+  requestAnimationFrame(loop);
+}
+
+const JAB = 1.6; // how fast a push counts as a jab (resting sizes per second)
+
+function update(now){
+  const t = A.ac.currentTime;
+  const dt = Math.max(0.001, (now - (S.prevT || now - 33)) / 1000); S.prevT = now;
+
+  // ----- vowel hand: breath from pushing forward, vowel from shape -----
+  let f1 = S.f1, f2 = S.f2;
+  if (S.voiceHand) {
+    const lm = S.voiceHand;
+    const size = palm(lm);
+    S.size = S.size ? lerp(S.size, size, 0.5) : size;
+    if (!S.base) S.base = S.size;
+    if (S.size < S.base) S.base = lerp(S.base, S.size, 0.15);  // pulling back resets the rest point
+    else S.base = lerp(S.base, S.size, 0.0002);                 // very slow drift
+    S.ratio = S.size / S.base;
+    const vel = (S.ratio - S.prevRatio) / dt; S.prevRatio = S.ratio;
+    S.vels.push([now, vel]); S.vels = S.vels.filter(([tt]) => now - tt < 180);
+    S.breath = lerp(S.breath, clamp((S.ratio - 1.04) / 0.30), 0.5);
+    S.pitch = lerp(VOICE.pitch*1.35, VOICE.pitch*0.78, clamp((lm[9].y - 0.15)/0.7));
+
+    if (vel > JAB && now - S.lastJab > 250) {
+      S.lastJab = now; S.jabUntil = now + 180;
+      if (CONS[S.cons].kind === "open" || CONS[S.cons].kind === "approx") { puff(0.55, 0.12); flash("h"); }
+    }
+
+    const f = features(lm);
+    // How fast the thumb gap is opening, measured over the last 150 ms so camera wobble doesn't count
+    S.apTrail = (S.apTrail || []).filter(([tt]) => now - tt < 160); S.apTrail.push([now, f.ap]);
+    const old = S.apTrail[0], span = (now - old[0]) / 1000;
+    S.apV = span > 0.08 ? (f.ap - old[1]) / span : 0;
+    S.apHist = (S.apHist || []).filter(([tt]) => now - tt < 350); S.apHist.push([now, S.apV]);
+    S.feat = S.feat ? { ap:lerp(S.feat.ap,f.ap,0.5), curl:lerp(S.feat.curl,f.curl,0.5), spread:lerp(S.feat.spread,f.spread,0.5) } : f;
+    if (calib) {
+      calib.frames.push(f);
+      if (calib.frames.length >= 25) {
+        const n = calib.frames.length, avg = { ap:0, curl:0, spread:0 };
+        for (const fr of calib.frames) { avg.ap += fr.ap/n; avg.curl += fr.curl/n; avg.spread += fr.spread/n; }
+        saved.taught[VOWELS[calib.i].s] = avg; persist(); refreshTaught();
+        toast(`Got your “${VOWELS[calib.i].s}”`); calib = null;
+      }
+    }
+    const m = VOWELS.map(v => {
+      const tp = templateOf(v), F = S.feat;
+      const d = Math.hypot((F.ap-tp.ap)/SCALE.ap, (F.curl-tp.curl)/SCALE.curl, (F.spread-tp.spread)/SCALE.spread);
+      return Math.exp(-d*d/2);
+    });
+    S.matches = m; S.best = m.indexOf(Math.max(...m));
+    // A vowel counts once it is held for a few frames with breath and an open mouth
+    const k = CONS[S.cons].kind, vname = VOWELS[S.best].s;
+    S.vHist = (S.vHist || []).filter(([tt]) => now - tt < 450); S.vHist.push([now, vname]);
+    if (S.breath > 0.15 && (k === "open" || k === "approx")) {
+      if (vname === S.vCand) S.vN++; else { S.vCand = vname; S.vN = 1; }
+      if (S.vN === 5 && lastSound !== vname) {
+        // w: the vowel hand springs open from a round "oo" into the next vowel
+        if (vname !== "oo" && S.vHist.some(([,v]) => v === "oo") && S.apHist.some(([,v]) => v > 3.5)) sound("w");
+        sound(vname);
+      }
+    } else { S.vN = 0; }
+    const w = m.map(x => x*x*x + 1e-6), sum = w.reduce((a,b)=>a+b,0);
+    f1 = VOWELS.reduce((s,v,i)=>s+v.f1*w[i],0)/sum;
+    f2 = VOWELS.reduce((s,v,i)=>s+v.f2*w[i],0)/sum;
+  } else {
+    S.breath = lerp(S.breath, 0, 0.3);
+    S.matches = S.matches.map(x => x*0.85);
+    if (calib) toast(`Show me your vowel hand for “${VOWELS[calib.i].s}”`, 0);
+  }
+
+  // ----- strong hand: consonant shape, with a little debounce -----
+  const shape = S.artHand ? consShape(S.artHand) : "open";
+  if (shape === S.cand) S.candN++; else { S.cand = shape; S.candN = 1; }
+  if (S.candN >= 2 && shape !== S.cons) {
+    const was = CONS[S.cons];
+    if (was.kind === "stop" && CONS[shape].kind !== "stop") {
+      const jab = now < S.jabUntil || S.vels.some(([,v]) => v > JAB);
+      burst(was, jab);
+      if (jab) { S.voiceHoldUntil = t + 0.07; puff(0.6, 0.09); S.jabUntil = 0; flash(was.unvoiced); }
+      else flash(was.voiced);
+    } else if (CONS[shape].kind === "stop" && CONS[shape].say && S.breath > 0.1) {
+      flash(CONS[shape].say);   // humming m, n or ng
+    } else if (CONS[shape].kind === "approx") {
+      flash(CONS[shape].say);
+    }
+    S.cons = shape;
+  }
+  const c = CONS[S.cons];
+
+  // ----- drive the sound -----
+  const breath = S.breath;
+  let voice = clamp(breath / 0.6);
+  // Fricatives: strong breath is unvoiced (s, f, th, sh), gentle breath adds the voice (z, v, th in "this", zh)
+  const fricVoiced = c.kind === "fric" && breath < 0.45;
+  if (c.kind === "fric" && breath > 0.1) { S.fricN = (S.fricN || 0) + 1; if (S.fricN === 4) flash(fricVoiced ? c.voicedSay : c.say); }
+  else S.fricN = 0;
+  if (t < S.voiceHoldUntil || (c.kind === "fric" && !fricVoiced)) voice = 0;
+  let open = 1, nasal = 0, fric = 0;
+  if (c.kind === "stop") { open = 0; nasal = c.say ? clamp(breath/0.6) * 0.9 : 0; }
+  if (c.kind === "fric") { open = fricVoiced ? 0.25 : 0.08; fric = c.g * clamp(breath/0.5) * (fricVoiced ? 0.7 : 1.6); glide(A.fricBP.frequency, c.f, 0.01); glide(A.fricBP.Q, c.Q, 0.01); }
+  if (c.kind === "approx") { f1 = c.f1; f2 = c.f2; }
+  glide(A.voiceGain.gain, voice*0.7, 0.015);
+  glide(A.mouth.gain, open, 0.008);
+  glide(A.nasalGain.gain, nasal, 0.015);
+  glide(A.fricGain.gain, fric, 0.015);
+  glide(A.osc.frequency, S.pitch, 0.05);
+
+  S.f1 += (f1 - S.f1) * 0.4; S.f2 += (f2 - S.f2) * 0.4;
+  const [b1,b2,b3] = A.formants;
+  const fs = VOICE.fscale;
+  glide(b1.frequency, S.f1*fs); glide(b1.Q, S.f1/80);
+  glide(b2.frequency, S.f2*fs); glide(b2.Q, S.f2/100);
+  const f3 = (c.kind === "approx" && c.f3) ? c.f3 : 2500 + (S.f2-1450)*0.15;   // r pulls the third formant right down
+  glide(b3.frequency, f3*fs); glide(b3.Q, 2500/120);
+
+  // ----- cards -----
+  vowelCards.forEach((vc,i)=>{
+    vc.bar.style.width = Math.round(S.matches[i]*100) + "%";
+    vc.el.classList.toggle("on", !!S.voiceHand && i === S.best && S.matches[i] > 0.2);
+  });
+  for (const k of CONS_ORDER) consCards[k].classList.toggle("on", !!S.artHand && k === S.cons);
+}
+
+function flash(txt){ if (!txt) return; S.flash = txt; S.flashUntil = performance.now() + 450; sound(txt); }
+// Every sound made, in order, for pages that listen (like the poem challenge)
+let lastSound = "";
+function sound(tok){ if (!tok) return; lastSound = tok; if (window.onSound) window.onSound(tok); }
+
+// ---------- drawing ----------
+function drawHand(lm, color, label){
+  const W=canvas.width, H=canvas.height;
+  ctx.fillStyle = color;
+  for (const p of lm) { ctx.beginPath(); ctx.arc((1-p.x)*W, p.y*H, 4, 0, Math.PI*2); ctx.fill(); }
+  ctx.font = "bold 14px system-ui"; ctx.textAlign = "center";
+  ctx.fillText(label, (1-lm[0].x)*W, lm[0].y*H + 22);
+}
+
+function drawMouth(cx, cy){
+  const c = CONS[S.cons];
+  const openAmt = clamp((S.f1 - 280)/480), front = clamp((S.f2 - 870)/1380);
+  let w = lerp(34, 78, front) + openAmt*14;
+  let h = lerp(5, 44, openAmt) + (1-front)*(1-openAmt)*16;
+  if (c.kind === "stop") h = 1.5;
+  if (c.kind === "fric") h = 6;
+  ctx.fillStyle = "rgba(24,27,34,0.85)";
+  ctx.beginPath(); ctx.roundRect(cx-100, cy-70, 200, 150, 16); ctx.fill();
+  const live = S.breath > 0.05;
+  ctx.lineWidth = 7; ctx.strokeStyle = live ? "#e88a9a" : "rgba(232,138,154,0.45)";
+  ctx.fillStyle = "#1a0d10";
+  ctx.beginPath(); ctx.ellipse(cx, cy, w, Math.max(h,1.5), 0, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+  if (c.kind === "fric" || S.cons === "tip") { ctx.fillStyle = "#f2f2ea"; ctx.fillRect(cx-w*0.55, cy-3, w*1.1, 3); }
+  if (S.cons === "th") { ctx.fillStyle = "#d9677c"; ctx.beginPath(); ctx.ellipse(cx, cy+2, 14, 6, 0, 0, Math.PI*2); ctx.fill(); }
+  ctx.fillStyle = "#9aa3b2"; ctx.font = "13px system-ui"; ctx.textAlign = "center";
+  ctx.fillText(S.cons === "open" ? "mouth open" : "shape: " + c.label, cx, cy + 62);
+}
+
+function draw(){
+  const W=canvas.width, H=canvas.height, now = performance.now();
+  ctx.save(); ctx.translate(W,0); ctx.scale(-1,1); ctx.drawImage(video, 0, 0, W, H); ctx.restore();
+  ctx.fillStyle = "rgba(10,12,16,0.5)"; ctx.fillRect(0,0,W,H);
+
+  // Breath meter on the vowel-hand side
+  const left = saved.strong === "right";
+  const bx = left ? 24 : W-42, by=H*0.18, bh=H*0.55;
+  ctx.fillStyle="rgba(255,255,255,0.12)"; ctx.fillRect(bx,by,18,bh);
+  ctx.fillStyle = now < S.jabUntil ? "#fff1d6" : "#ffb454";
+  ctx.fillRect(bx, by+bh*(1-S.breath), 18, bh*S.breath);
+  ctx.fillStyle="rgba(238,240,244,0.85)"; ctx.font="13px system-ui"; ctx.textAlign = left ? "left" : "right";
+  ctx.fillText("breath", left ? bx : bx+18, by-10);
+  ctx.fillText(Math.round(S.pitch)+" Hz", left ? bx+26 : bx-8, by+bh*clamp((240-S.pitch)/155));
+
+  if (S.voiceHand) drawHand(S.voiceHand, "#ffb454", "vowel");
+  if (S.artHand) drawHand(S.artHand, "#5ccfe6", "tongue");
+
+  // Readout: last consonant fired, then the vowel
+  const v = VOWELS[S.best];
+  ctx.textAlign="center";
+  const showFlash = now < S.flashUntil;
+  ctx.font="bold 40px system-ui";
+  if (showFlash) { ctx.fillStyle="#5ccfe6"; ctx.fillText(S.flash, W/2 - 34, 54); ctx.fillStyle="#eef0f4"; ctx.fillText(S.voiceHand ? v.s : "", W/2 + 34, 54); }
+  else { ctx.fillStyle="#eef0f4"; ctx.fillText(S.voiceHand ? v.s : "…", W/2, 54); }
+  ctx.font="14px system-ui"; ctx.fillStyle="#9aa3b2";
+  ctx.fillText(!S.voiceHand ? "show your vowel hand" : S.breath < 0.05 ? "push your vowel hand forward to breathe" : "as in “"+v.w+"”", W/2, 80);
+  drawMouth(W/2, H - 150);
+
+  // Live spectrum: the picture of the sound
+  const n = A.analyser.frequencyBinCount, data = new Uint8Array(n);
+  A.analyser.getByteFrequencyData(data);
+  const maxBin = Math.floor(8000 / (A.ac.sampleRate/2) * n);
+  ctx.beginPath(); ctx.strokeStyle="rgba(255,180,84,0.9)"; ctx.lineWidth=2;
+  for (let i=0;i<maxBin;i++){
+    const x = 60 + (W-120) * i/maxBin, y = H - 10 - (data[i]/255) * H*0.1;
+    i ? ctx.lineTo(x,y) : ctx.moveTo(x,y);
+  }
+  ctx.stroke();
+}
+</script>
+
+<script>
+// ---------- poem challenge ----------
+const POEM = { title:"The Tyger", lines:[
+  { text:"Tyger Tyger, burning bright,",          sounds:"t ah ee g uh | t ah ee g uh | b uh r n ee ng | b r ah ee t" },
+  { text:"In the forests of the night;",          sounds:"ee n | dh uh | f aw r eh s t s | uh v | dh uh | n ah ee t" },
+  { text:"What immortal hand or eye,",            sounds:"w aw t | ee m aw r t uh l | h ah n d | aw r | ah ee" },
+  { text:"Could frame thy fearful symmetry?",     sounds:"k oo d | f r eh ee m | dh ah ee | f ee uh f oo l | s ee m uh t r ee" },
+]};
+// Sounds that count as the same, so near enough is good enough
+const SAME = { b:"B",p:"B", d:"D",t:"D", g:"G",k:"G", n:"N",ng:"N", m:"M", r:"R", w:"W", v:"F", dh:"F", z:"S", zh:"S", ch:"C", j:"C", s:"S",sh:"S", th:"F",f:"F", l:"L", h:"H",
+               ee:"I",eh:"I", ah:"A",uh:"A", aw:"O", oo:"U" };
+const same = (a,b) => (SAME[a]||a) === (SAME[b]||b);
+
+let lineIdx = 0, heard = [], busy = false;
+const linesEl = document.getElementById("lines"), guideEl = document.getElementById("guide"), heardEl = document.getElementById("heard");
+
+function targetOf(i){ return POEM.lines[i].sounds.split("|").map(w => w.trim().split(/\s+/)); }
+
+function renderLines(){
+  linesEl.innerHTML = "";
+  POEM.lines.forEach((l,i) => {
+    const d = document.createElement("div");
+    d.className = "line" + (i < lineIdx ? " done" : i === lineIdx ? " now" : "");
+    d.textContent = l.text; linesEl.appendChild(d);
+  });
+  const cur = linesEl.children[lineIdx]; if (cur) cur.scrollIntoView({ block:"center" });
+}
+function renderGuide(hit = new Set()){
+  guideEl.innerHTML = "";
+  if (lineIdx >= POEM.lines.length) return;
+  let n = 0;
+  for (const w of targetOf(lineIdx)) {
+    const wd = document.createElement("div"); wd.className = "word";
+    for (const t of w) { const c = document.createElement("span"); c.className = "chip" + (hit.has(n) ? " hit" : ""); c.textContent = t; wd.appendChild(c); n++; }
+    guideEl.appendChild(wd);
+  }
+}
+
+// Longest run of the line's sounds made in order (other sounds in between are allowed)
+function match(target, made){
+  const n = target.length, m = made.length, L = Array.from({length:n+1}, () => new Array(m+1).fill(0));
+  for (let i=1;i<=n;i++) for (let j=1;j<=m;j++)
+    L[i][j] = same(target[i-1], made[j-1]) ? L[i-1][j-1] + 1 : Math.max(L[i-1][j], L[i][j-1]);
+  const hit = new Set(); let i = n, j = m;
+  while (i>0 && j>0) {
+    if (same(target[i-1], made[j-1]) && L[i][j] === L[i-1][j-1] + 1) { hit.add(i-1); i--; j--; }
+    else if (L[i-1][j] >= L[i][j-1]) i--; else j--;
+  }
+  return { score: L[n][m] / n, hit };
+}
+
+window.onSound = tok => {
+  if (busy || lineIdx >= POEM.lines.length) return;
+  heard.push(tok); if (heard.length > 80) heard.shift();
+  heardEl.textContent = "You made: " + heard.slice(-14).join(" ");
+  const target = targetOf(lineIdx).flat(), r = match(target, heard);
+  renderGuide(r.hit);
+  if (r.score >= parseFloat(document.getElementById("strict").value)) lineDone();
+};
+
+function lineDone(){
+  busy = true;
+  const el = linesEl.children[lineIdx]; el.classList.add("ok");
+  chime();
+  setTimeout(() => {
+    lineIdx++; heard = []; busy = false; heardEl.textContent = "You made: ";
+    renderLines(); renderGuide();
+    if (lineIdx >= POEM.lines.length) finish();
+  }, 900);
+}
+function finish(){
+  guideEl.innerHTML = `<div id="finish"><p>You read the first verse of The Tyger!</p><button class="ghost" id="again">Read it again</button></div>`;
+  document.getElementById("again").onclick = () => { lineIdx = 0; heard = []; renderLines(); renderGuide(); };
+}
+function restartLine(){ heard = []; heardEl.textContent = "You made: "; renderGuide(); }
+document.getElementById("restart").onclick = restartLine;
+document.addEventListener("keydown", e => { if (e.key === "r" || e.key === "R") restartLine(); });
+
+let chimeCtx;
+function chime(){
+  try {
+    chimeCtx = chimeCtx || new (window.AudioContext||window.webkitAudioContext)();
+    const t = chimeCtx.currentTime;
+    [660, 990].forEach((f,i) => {
+      const o = chimeCtx.createOscillator(), g = chimeCtx.createGain(); o.frequency.value = f;
+      g.gain.setValueAtTime(0, t+i*0.1); g.gain.linearRampToValueAtTime(0.12, t+i*0.1+0.01); g.gain.exponentialRampToValueAtTime(0.0001, t+i*0.1+0.4);
+      o.connect(g).connect(chimeCtx.destination); o.start(t+i*0.1); o.stop(t+i*0.1+0.45);
+    });
+  } catch {}
+}
+renderLines(); renderGuide();
+</script>
+</body>
+</html>
