@@ -3,8 +3,8 @@
 (function () {
   // ---- Fill these in once the Google Form exists (see README) ----
   const CONFIG = {
-    formUrl: "",            // e.g. https://docs.google.com/forms/d/e/XXXX/formResponse
-    entry: "",              // e.g. entry.123456789  (the form's one long-answer question)
+    formUrl: "https://docs.google.com/forms/d/e/1FAIpQLScXTbUkHhIEorI2St_P3d7zKvDxkhx3mT6UxZYBFUxtnIbLrw/formResponse",
+    entry: "entry.1812425578",
     contact: "the person running the Handspeak trial",
   };
   const VERSION = "2026-12-20";
