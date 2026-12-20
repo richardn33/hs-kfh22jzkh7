@@ -594,6 +594,7 @@ function readVoiceHand(){
   S.pushV = sp > 0.08 ? (ratio - o[1]) / sp : 0; S.openV = sp > 0.08 ? (f.ap - o[2]) / sp : 0;
   S.velHist = (S.velHist || []).filter(([t]) => tnow - t < 350); S.velHist.push([tnow, S.pushV, S.openV]);
   S.feat = S.feat ? { ap:lerp(S.feat.ap,f.ap,0.5), curl:lerp(S.feat.curl,f.curl,0.5), spread:lerp(S.feat.spread,f.spread,0.5) } : f;
+  S.featSlow = S.featSlow ? { ap:lerp(S.featSlow.ap,f.ap,0.12), curl:lerp(S.featSlow.curl,f.curl,0.12), spread:lerp(S.featSlow.spread,f.spread,0.12) } : f;
   let best = null, bm = -1, w = {}, sum = 0;
   for (const k of VKEYS) {
     const t = templateOf(k), F = S.feat;
@@ -654,7 +655,9 @@ function update(){
       setFormants(S.f1, S.f2); glide(A.osc.frequency, S.pitch, 0.05);
     }
     let ok = false;
-    if (L.id === "shapes") ok = S.voice && S.match[it.v] > 0.45 && S.best === it.v;
+    // Close enough: a good match, and nearly as good as the best (neighbouring vowels sit close together)
+    const near = (v, min) => (S.match[v] || 0) > min && S.match[v] >= 0.75 * Math.max(...Object.values(S.match));
+    if (L.id === "shapes") ok = S.voice && near(it.v, 0.35);
     if (L.id === "fill")   ok = S.voice && S.match[it.v] > 0.35 && Math.abs(S.breath - it.b) < 0.12;
     if (L.id === "glide") {
       const target = it.seq[seqStep];
@@ -705,23 +708,29 @@ function update(){
 const FINGERS = ["index", "middle", "ring", "little"];
 let tip = "", wrongSince = 0, tipAt = 0;
 Object.defineProperty(window, "__tip", { get: () => tip }); // for testing
-function coachClear(){ wrongSince = 0; tip = ""; }
+function coachClear(){ wrongSince = 0; tip = ""; S.lastAdvice = null; }
 function coachLater(fn){
   const now = performance.now();
   if (!wrongSince) wrongSince = now;
   if (now - wrongSince > 1300 && now - tipAt > 700) { tip = fn() || ""; tipAt = now; noteTip(tip); }
 }
 function coachVowel(v){
-  if (!S.voice || !S.feat) return "";
-  const t = templateOf(v), F = S.feat;
+  if (!S.voice || !S.featSlow) return "Show me your vowel hand.";
+  // Judge the hand as it has looked over the last half second, not every flicker
+  const t = templateOf(v), F = S.featSlow;
   const d = { ap:(F.ap-t.ap)/SCALE.ap, curl:(F.curl-t.curl)/SCALE.curl, spread:(F.spread-t.spread)/SCALE.spread };
-  const k = Object.keys(d).sort((a,b) => Math.abs(d[b]) - Math.abs(d[a]))[0];
-  if (Math.abs(d[k]) < 0.8) return "Nearly there. Hold it nice and steady.";
-  return {
-    ap:     d.ap > 0 ? "Bring your thumb closer to your fingertips." : "Move your thumb further away from your fingers.",
-    curl:   d.curl > 0 ? "Curl your fingers over a little more." : "Straighten your fingers a little.",
-    spread: d.spread > 0 ? "Bring your fingers closer together." : "Spread your fingers wider apart.",
-  }[k];
+  let k = Object.keys(d).sort((a,b) => Math.abs(d[b]) - Math.abs(d[a]))[0];
+  const last = S.lastAdvice;
+  // Stick with the last piece of advice unless something else is clearly further out
+  if (last && last.v === v && Math.abs(d[last.k]) > 0.8 && Math.abs(d[k]) < Math.abs(d[last.k]) + 0.5) k = last.k;
+  if (Math.abs(d[k]) < 0.8) { S.lastAdvice = null; return "Nearly there. Hold it nice and steady."; }
+  const dir = Math.sign(d[k]);
+  // Never flip straight to the opposite advice unless the hand has clearly gone too far
+  if (last && last.v === v && last.k === k && last.dir !== dir && Math.abs(d[k]) < 1.3) return "Nearly there. Hold it nice and steady.";
+  S.lastAdvice = { v, k, dir };
+  return { ap: d.ap > 0 ? "Bring your thumb closer to your fingertips." : "Move your thumb further away from your fingers.",
+           curl: d.curl > 0 ? "Curl your fingers over a little more." : "Straighten your fingers a little.",
+           spread: d.spread > 0 ? "Bring your fingers closer together." : "Spread your fingers wider apart." }[k];
 }
 function fingerState(lm){
   const p = palm(lm);
