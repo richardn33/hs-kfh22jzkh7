@@ -171,6 +171,7 @@ const VOWELS = {
   uh:{ w:"about",  f1:500, f2:1450, hint:"Relaxed and half open.",                       shape:{ ap:0.88, curl:1.94, spread:1.32 } },
   ah:{ w:"father", f1:740, f2:1150, hint:"Open hand, fingers straight.",                 shape:{ ap:1.32, curl:2.22, spread:1.54 } },
   eh:{ w:"bed",    f1:550, f2:1850, hint:"Open and starting to spread.",                 shape:{ ap:1.19, curl:2.20, spread:1.88 } },
+  ih:{ w:"sit",    f1:400, f2:1950, hint:"Open and spread, nearly as wide as ee.",       shape:{ ap:1.13, curl:2.18, spread:2.05 } },
   ee:{ w:"see",    f1:280, f2:2250, hint:"Wide hand, fingers stretched apart.",          shape:{ ap:1.06, curl:2.17, spread:2.22 } },
 };
 const VKEYS = Object.keys(VOWELS);
@@ -193,7 +194,7 @@ const LESSONS = [
   { id:"setup", name:"Setup" },
   { id:"shapes", name:"1 Vowel shapes", hand:"voice",
     title:"Lesson 1: vowel shapes", text:"Make each vowel shape with your vowel hand and hold it.",
-    items:["ah","oo","ee","aw","eh","uh"].map(v=>({ v })) },
+    items:["ah","oo","ee","aw","eh","ih","uh"].map(v=>({ v })) },
   { id:"fill", name:"2 Fill the shape", hand:"voice",
     title:"Lesson 2: breath. Fill the shape", text:"Push your hand forward to fill the dotted shape. Hold it there.",
     items:[ {v:"ah",b:0.30}, {v:"oo",b:0.85}, {v:"aw",b:0.55}, {v:"ah",b:0.75}, {v:"oo",b:0.35}, {v:"ee",b:0.50} ] },
@@ -217,12 +218,16 @@ function persist(){ try { localStorage.setItem(STORE, JSON.stringify(saved)); } 
 function templateOf(k){
   if (saved.taught[k]) return saved.taught[k];
   if (saved.measured && saved.measured[k]) return saved.measured[k];
+  if (k === "ih" && saved.measured && saved.measured.ah && saved.measured.ee) {   // measured before "ih" was added
+    const a = saved.measured.ah, b = saved.measured.ee, t = 0.75;
+    return { ap:a.ap+(b.ap-a.ap)*t, curl:a.curl+(b.curl-a.curl)*t, spread:a.spread+(b.spread-a.spread)*t };
+  }
   return VOWELS[k].shape;
 }
 // Turn the three measured hand shapes into a shape for every vowel
 function shapesFromMeasure(open, wide, round){
   const mix = (a,b,t) => ({ ap:lerp(a.ap,b.ap,t), curl:lerp(a.curl,b.curl,t), spread:lerp(a.spread,b.spread,t) });
-  return { ah:open, ee:wide, oo:round, eh:mix(open,wide,0.5), aw:mix(round,open,0.35), uh:mix(round,open,0.65) };
+  return { ah:open, ee:wide, oo:round, eh:mix(open,wide,0.5), ih:mix(open,wide,0.75), aw:mix(round,open,0.35), uh:mix(round,open,0.65) };
 }
 
 // ---------- page ----------
@@ -784,7 +789,7 @@ function updateMoves(it, now){
 const POSE = {
   oo:{ ext:[.45,.45,.45,.45], spread:.6, thumb:0, pinch:1, pf:0 }, aw:{ ext:[.65,.65,.6,.6], spread:.8, thumb:.2 },
   uh:{ ext:[.8,.8,.8,.8], spread:1, thumb:.3 }, ah:{ ext:[1,1,1,1], spread:1.2, thumb:.6 },
-  eh:{ ext:[1,1,1,1], spread:1.8, thumb:.8 }, ee:{ ext:[1,1,1,1], spread:2.5, thumb:1 },
+  eh:{ ext:[1,1,1,1], spread:1.8, thumb:.8 }, ih:{ ext:[1,1,1,1], spread:2.15, thumb:.9 }, ee:{ ext:[1,1,1,1], spread:2.5, thumb:1 },
   open:{ ext:[1,1,1,1], spread:1.3, thumb:.8 }, lips:{ ext:[0,0,0,0], spread:.8, thumb:0 },
   tip:{ ext:[1,1,1,1], spread:1, thumb:.4, pinch:1, pf:1 }, back:{ ext:[1,1,1,1], spread:1, thumb:.4, pinch:1, pf:3 },
   f:{ ext:[1,1,1,1], spread:1, thumb:.4, pinch:1, pf:0 }, r:{ ext:[1,1,1,1], spread:1, thumb:.4, pinch:1, pf:2 },

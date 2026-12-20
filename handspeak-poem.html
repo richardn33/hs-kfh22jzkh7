@@ -111,7 +111,7 @@
   <div class="cols">
     <section class="voice">
       <h2>Vowel hand: shape and breath</h2>
-      <p class="lead">The shape picks the vowel. Push the hand towards the camera to breathe out, and the further you push, the louder it gets. A quick jab gives a sudden puff, like an "h". For "w", start in a round "oo" and spring the hand open into the next vowel. Pull back to stop. Raise it or lower it to change pitch.</p>
+      <p class="lead">The shape picks the vowel. Push the hand towards the camera to breathe out, and the further you push, the louder it gets. A quick jab gives a sudden puff, like an "h". For "w", start in a round "oo" and spring the hand open into the next vowel. A quick flick down ends a sound sharply; lift the hand to go again. Pull back to stop. Raise it or lower it to change pitch.</p>
       <div class="grid" id="vowels"></div>
     </section>
     <section class="art">
@@ -165,6 +165,7 @@ const VOWELS = [
   { s:"uh", w:"about",  f1:500, f2:1450, hint:"Relaxed and half open.",                       shape:{ ap:0.88, curl:1.94, spread:1.32 } },
   { s:"ah", w:"father", f1:740, f2:1150, hint:"Open hand, fingers straight.",                 shape:{ ap:1.32, curl:2.22, spread:1.54 } },
   { s:"eh", w:"bed",    f1:550, f2:1850, hint:"Open and starting to spread.",                 shape:{ ap:1.19, curl:2.20, spread:1.88 } },
+  { s:"ih", w:"sit",    f1:400, f2:1950, hint:"Open and spread, nearly as wide as ee.",       shape:{ ap:1.13, curl:2.18, spread:2.05 } },
   { s:"ee", w:"see",    f1:280, f2:2250, hint:"Wide hand, fingers stretched apart.",          shape:{ ap:1.06, curl:2.17, spread:2.22 } },
 ];
 const SCALE = { ap:0.32, curl:0.20, spread:0.28 };
@@ -197,7 +198,10 @@ const lerp=(a,b,t)=>a+(b-a)*t;
 let saved = { strong:"right", taught:{} };
 try { saved = Object.assign(saved, JSON.parse(localStorage.getItem(STORE) || "{}")); } catch {}
 function persist(){ try { localStorage.setItem(STORE, JSON.stringify(saved)); } catch {} }
-const templateOf = v => saved.taught[v.s] || (saved.measured && saved.measured[v.s]) || v.shape; // measured in the training page
+// Shapes measured in the training page; "ih" sits three quarters of the way from ah to ee
+const mixShape = (a,b,t) => ({ ap:a.ap+(b.ap-a.ap)*t, curl:a.curl+(b.curl-a.curl)*t, spread:a.spread+(b.spread-a.spread)*t });
+const templateOf = v => saved.taught[v.s] || (saved.measured && (saved.measured[v.s] ||
+  (v.s === "ih" && saved.measured.ah && saved.measured.ee && mixShape(saved.measured.ah, saved.measured.ee, 0.75)))) || v.shape;
 const VOICE = saved.voice || { name:"Warm", pitch:118, fscale:1, tone:2800 }; // chosen in the training page
 
 // ---------- page ----------
@@ -414,6 +418,13 @@ function update(now){
     S.vels.push([now, vel]); S.vels = S.vels.filter(([tt]) => now - tt < 180);
     S.breath = lerp(S.breath, clamp((S.ratio - 1.04) / 0.30), 0.5);
     S.pitch = lerp(VOICE.pitch*1.35, VOICE.pitch*0.78, clamp((lm[9].y - 0.15)/0.7));
+    // End a sound: a quick, short flick of the vowel hand downwards. Lift the hand (or pull it back) to go again.
+    const wy = lm[0].y, pal = palm(lm);
+    S.yTrail = (S.yTrail || []).filter(([tt]) => now - tt < 140); S.yTrail.push([now, wy]);
+    const y0 = S.yTrail[0], ysp = (now - y0[0]) / 1000;
+    const down = ysp > 0.07 ? (wy - y0[1]) / pal / ysp : 0;          // palms per second, downwards
+    if (!S.ended && down > 4 && (wy - y0[1]) / pal > 0.35) { S.ended = true; S.endY = wy; flash("·"); }
+    else if (S.ended && (wy < S.endY - 0.3*pal || S.breath < 0.05)) S.ended = false;
 
     if (vel > JAB && now - S.lastJab > 250) {
       S.lastJab = now; S.jabUntil = now + 180;
@@ -445,7 +456,7 @@ function update(now){
     // A vowel counts once it is held for a few frames with breath and an open mouth
     const k = CONS[S.cons].kind, vname = VOWELS[S.best].s;
     S.vHist = (S.vHist || []).filter(([tt]) => now - tt < 450); S.vHist.push([now, vname]);
-    if (S.breath > 0.15 && (k === "open" || k === "approx")) {
+    if (S.breath > 0.15 && !S.ended && (k === "open" || k === "approx")) {
       if (vname === S.vCand) S.vN++; else { S.vCand = vname; S.vN = 1; }
       if (S.vN === 5 && lastSound !== vname) {
         // w: the vowel hand springs open from a round "oo" into the next vowel
@@ -493,7 +504,8 @@ function update(now){
   if (c.kind === "stop") { open = 0; nasal = c.say ? clamp(breath/0.6) * 0.9 : 0; }
   if (c.kind === "fric") { open = fricVoiced ? 0.25 : 0.08; fric = c.g * clamp(breath/0.5) * (fricVoiced ? 0.7 : 1.6); glide(A.fricBP.frequency, c.f, 0.01); glide(A.fricBP.Q, c.Q, 0.01); }
   if (c.kind === "approx") { f1 = c.f1; f2 = c.f2; }
-  glide(A.voiceGain.gain, voice*0.7, 0.015);
+  if (S.ended) { voice = 0; nasal = 0; fric = 0; }   // the sound has been ended with a flick
+  glide(A.voiceGain.gain, voice*0.7, S.ended ? 0.004 : 0.015);
   glide(A.mouth.gain, open, 0.008);
   glide(A.nasalGain.gain, nasal, 0.015);
   glide(A.fricGain.gain, fric, 0.015);
@@ -594,13 +606,13 @@ function draw(){
 // ---------- poem challenge ----------
 const POEM = { title:"The Tyger", lines:[
   { text:"Tyger Tyger, burning bright,",          sounds:"t ah ee g uh | t ah ee g uh | b uh r n ee ng | b r ah ee t" },
-  { text:"In the forests of the night;",          sounds:"ee n | dh uh | f aw r eh s t s | uh v | dh uh | n ah ee t" },
-  { text:"What immortal hand or eye,",            sounds:"w aw t | ee m aw r t uh l | h ah n d | aw r | ah ee" },
-  { text:"Could frame thy fearful symmetry?",     sounds:"k oo d | f r eh ee m | dh ah ee | f ee uh f oo l | s ee m uh t r ee" },
+  { text:"In the forests of the night;",          sounds:"ih n | dh uh | f aw r eh s t s | uh v | dh uh | n ah ee t" },
+  { text:"What immortal hand or eye,",            sounds:"w aw t | ih m aw r t uh l | h ah n d | aw r | ah ee" },
+  { text:"Could frame thy fearful symmetry?",     sounds:"k oo d | f r eh ee m | dh ah ee | f ee uh f oo l | s ih m uh t r ee" },
 ]};
 // Sounds that count as the same, so near enough is good enough
 const SAME = { b:"B",p:"B", d:"D",t:"D", g:"G",k:"G", n:"N",ng:"N", m:"M", r:"R", w:"W", v:"F", dh:"F", z:"S", zh:"S", ch:"C", j:"C", s:"S",sh:"S", th:"F",f:"F", l:"L", h:"H",
-               ee:"I",eh:"I", ah:"A",uh:"A", aw:"O", oo:"U" };
+               ee:"I",eh:"I",ih:"I", ah:"A",uh:"A", aw:"O", oo:"U" };
 const same = (a,b) => (SAME[a]||a) === (SAME[b]||b);
 
 let lineIdx = 0, heard = [], busy = false;
