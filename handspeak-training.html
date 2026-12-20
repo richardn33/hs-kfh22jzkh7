@@ -841,6 +841,25 @@ function handPose(o){
   return P;
 }
 const BONES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+// Draws a solid, rounded hand (palm and fingers with an outline) rather than a skeleton
+function fleshHand(g, P, X, Y, sc, col, dark){
+  const pt = i => [X(P[i]), Y(P[i])];
+  const path = idx => { g.beginPath(); idx.forEach((i,k) => { const [x,y] = pt(i); k ? g.lineTo(x,y) : g.moveTo(x,y); }); };
+  g.lineCap = "round"; g.lineJoin = "round";
+  // palm
+  path([0,1,2,5,9,13,17]); g.closePath();
+  g.fillStyle = col; g.strokeStyle = dark; g.lineWidth = 0.2*sc + 3; g.stroke();
+  g.strokeStyle = col; g.lineWidth = 0.2*sc; g.stroke(); g.fill();
+  // fingers, little finger first so each one's edge shows over the last; thumb last
+  const fingers = [[17,18,19,20,0.15],[13,14,15,16,0.17],[9,10,11,12,0.18],[5,6,7,8,0.17],[1,2,3,4,0.2]];
+  for (const f of fingers) {
+    const w = f[4]*sc, idx = f.slice(0,4);
+    path(idx); g.strokeStyle = dark; g.lineWidth = w + 3; g.stroke();
+    path(idx); g.strokeStyle = col; g.lineWidth = w; g.stroke();
+    // a lighter nail at the tip
+    const [tx,ty] = pt(idx[3]); g.fillStyle = "rgba(255,255,255,0.45)"; g.beginPath(); g.arc(tx, ty, w*0.22, 0, Math.PI*2); g.fill();
+  }
+}
 // A demo is a loop of key frames; d is how long the move into that frame takes (short = fast)
 function demoFrames(L, it){
   if (L.id === "shapes") return [ {v:it.v, vs:1, d:1.0}, {v:it.v, vs:1.05, d:1.0} ];
@@ -883,9 +902,7 @@ function drawDemo(){
     const sc = size * vs, wy = Dh - 42;
     const X = p => xc + p.x*sc*flip, Y = p => wy + p.y*sc;
     const col = who === "v" ? "#ffb454" : "#5ccfe6";
-    dctx.strokeStyle = col; dctx.lineWidth = 4; dctx.lineCap = "round";
-    for (const [a,b] of BONES) { dctx.beginPath(); dctx.moveTo(X(P[a]),Y(P[a])); dctx.lineTo(X(P[b]),Y(P[b])); dctx.stroke(); }
-    dctx.fillStyle = "#eef0f4"; for (const p of [P[4],P[8],P[12],P[16],P[20]]) { dctx.beginPath(); dctx.arc(X(p),Y(p),3.5,0,Math.PI*2); dctx.fill(); }
+    fleshHand(dctx, P, X, Y, sc, col, who === "v" ? "#7a4d12" : "#16606f");
     dctx.fillStyle = "#9aa3b2"; dctx.font = "12px system-ui"; dctx.textAlign = "center";
     dctx.fillText(who === "v" ? "vowel hand" : "strong hand", xc, Dh - 12);
     if (pose.fwd > 0.5) dctx.fillText("pointing at you", xc, Dh - 26);
