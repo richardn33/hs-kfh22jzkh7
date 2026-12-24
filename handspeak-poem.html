@@ -181,7 +181,7 @@ const CONS = {
           burst:{ f:2000, Q:1.6 }, voiced:"g", unvoiced:"k" },
   s:    { label:"s z",  say:"s",  voicedSay:"z",  hint:"Index and middle up together: teeth close, tongue just behind. Strong breath for s, gentle breath for z.", kind:"fric", f:6500, Q:1.6, g:0.55 },
   sh:   { label:"sh zh", say:"sh", voicedSay:"zh", hint:"Index, middle and ring up, little finger down. Strong breath for sh, gentle for the zh in \"measure\".", kind:"fric", f:2700, Q:1.3, g:0.55 },
-  th:   { label:"th",   say:"th", voicedSay:"dh", hint:"Middle finger alone: the tongue poking between the teeth. Strong breath for \"thin\", gentle for \"this\".", kind:"fric", f:4500, Q:0.35, g:0.16 },
+  th:   { label:"th",   say:"th", voicedSay:"dh", hint:"Middle finger alone: the tongue poking between the teeth. Strong breath for \"thin\", gentle for \"this\".", kind:"fric", f:4500, Q:0.35, g:0.34 },
   f:    { label:"f v",  say:"f",  voicedSay:"v",  hint:"Thumb on index fingertip: top teeth on the bottom lip. Strong breath for f, gentle breath for v.", kind:"fric", f:5000, Q:0.45, g:0.22 },
   ch:   { label:"ch j", say:"",   hint:"All fingers bunched and pointing at the camera: teeth and tongue together. Open with a jab for ch, gently for j.", kind:"stop",
           burst:{ f:2900, Q:1.3, len:0.13 }, voiced:"j", unvoiced:"ch" },
@@ -361,8 +361,10 @@ function consShape(lm){
   if (!i && !m && !r && !l) return "lips";
   const touch = { f:dist(lm,4,8)/p, tip:dist(lm,4,12)/p, r:dist(lm,4,16)/p, back:dist(lm,4,20)/p };
   const near = Object.entries(touch).sort((a,b)=>a[1]-b[1])[0];
-  if (near[1] < 0.32) return near[0];
   const key = (i?1:0)+""+(m?1:0)+(r?1:0)+(l?1:0);
+  // A thumb resting on a folded finger is just tucked away, not a touch: l, s, sh and th work with the thumb in or out
+  const tucked = ["1100","1110","0100","1000"].includes(key) && !ext[["f","tip","r","back"].indexOf(near[0])];
+  if (near[1] < 0.32 && !tucked) return near[0];
   if (key === "1100") return "s";
   if (key === "1110") return "sh";
   if (key === "0100") return "th";

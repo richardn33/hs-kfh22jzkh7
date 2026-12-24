@@ -18,6 +18,8 @@
   nav button.on { background:var(--ink); color:var(--bg); }
   nav button:disabled { opacity:.4; cursor:not-allowed; }
   #stage { position:relative; display:grid; background:#000; border-radius:12px; overflow:hidden; }
+  #demo.pulse { animation:pulse .7s ease-in-out 3; }
+  @keyframes pulse { 50% { box-shadow:0 0 0 4px var(--voice); } }
   #demo { position:absolute; right:12px; bottom:12px; width:24%; height:auto; background:rgba(24,27,34,.88); border-radius:12px; }
   video { display:none; }
   #view { grid-area:1/1; align-self:start; width:100%; height:auto; aspect-ratio:4/3; display:block; }
@@ -185,7 +187,7 @@ const CONS = {
   ch:  { label:"ch j", hint:"All your fingers bunched and pointing at the camera. That's teeth and tongue together.", kind:"stop", burst:{f:2900,Q:1.3} },
   s:   { label:"s z",  hint:"Index and middle fingers up together, the others down.", kind:"fric", f:6500, Q:1.6, g:0.55 },
   sh:  { label:"sh", hint:"Index, middle and ring fingers up, little finger down.", kind:"fric", f:2700, Q:1.3, g:0.55 },
-  th:  { label:"th", hint:"Middle finger up on its own. That's the tongue between the teeth.", kind:"fric", f:4500, Q:0.35, g:0.16 },
+  th:  { label:"th", hint:"Middle finger up on its own. That's the tongue between the teeth.", kind:"fric", f:4500, Q:0.35, g:0.34 },
   f:   { label:"f v",  hint:"Thumb on your index fingertip. That's the teeth on the lip.", kind:"fric", f:5000, Q:0.45, g:0.22 },
   l:   { label:"l",  hint:"Index finger up on its own. That's the tongue tip raised.", kind:"approx" },
   r:   { label:"r",  hint:"Thumb on your ring fingertip. That's a tooth tapped down, with the tongue pulled back.", kind:"approx" },
@@ -420,7 +422,7 @@ let itemStart = performance.now(), lessonStart = performance.now(), itemTips = [
 function noteTip(t){ if (t && itemTips[itemTips.length-1] !== t && itemTips.length < 12) itemTips.push(t); }
 function itemLabel(it){ return it.v || it.m || (it.seq && it.seq.join(">")) || it.c; }
 function goLesson(i){
-  itemStart = lessonStart = performance.now(); itemTips = [];
+  itemStart = lessonStart = performance.now(); itemTips = []; freshItem();
   lessonIdx = i; itemIdx = 0; hold = 0; results = []; coachClear();
   buildNav(); $("lDone").hidden = true; $("lHand").hidden = true;
   const L = LESSONS[i]; setPanel(L.title, L.text); renderSteps();
@@ -429,7 +431,7 @@ function goLesson(i){
 function nextItem(){
   const L = LESSONS[lessonIdx];
   if (L.items && L.items[itemIdx]) log(skipping ? "item_skipped" : "item_done", { lesson:L.id, item:itemLabel(L.items[itemIdx]), ms:Math.round(performance.now()-itemStart), tips:itemTips });
-  skipping = false; itemStart = performance.now(); itemTips = [];
+  skipping = false; itemStart = performance.now(); itemTips = []; freshItem();
   itemIdx++; hold = 0; seqStep = 0; seqStart = 0; coachClear(); S.wCheck = 0; S.fricHold = 0;
   renderSteps();
   if (itemIdx >= L.items.length) finishLesson();
@@ -557,9 +559,11 @@ function consShape(lm){
   if (!i && !m && !r && !l) return "lips";
   const touch = { f:dist(lm,4,8)/p, tip:dist(lm,4,12)/p, r:dist(lm,4,16)/p, back:dist(lm,4,20)/p };
   const near = Object.entries(touch).sort((a,b)=>a[1]-b[1])[0];
-  if (near[1] < 0.32) return near[0];
-  const key = (i?1:0)+""+(m?1:0)+(r?1:0)+(l?1:0);
-  return { "1100":"s", "1110":"sh", "0100":"th", "1000":"l" }[key] || "open";
+  const key = (i?1:0)+""+(m?1:0)+(r?1:0)+(l?1:0), shape = { "1100":"s", "1110":"sh", "0100":"th", "1000":"l" }[key];
+  // A thumb resting on a folded finger is just tucked away, not a touch: l, s, sh and th work with the thumb in or out
+  const touchedUp = [i,m,r,l][["f","tip","r","back"].indexOf(near[0])];
+  if (near[1] < 0.32 && !(shape && !touchedUp)) return near[0];
+  return shape || "open";
 }
 
 function loop(){
@@ -597,8 +601,7 @@ function readVoiceHand(){
   S.featSlow = S.featSlow ? { ap:lerp(S.featSlow.ap,f.ap,0.12), curl:lerp(S.featSlow.curl,f.curl,0.12), spread:lerp(S.featSlow.spread,f.spread,0.12) } : f;
   let best = null, bm = -1, w = {}, sum = 0;
   for (const k of VKEYS) {
-    const t = templateOf(k), F = S.feat;
-    const d = Math.hypot((F.ap-t.ap)/SCALE.ap, (F.curl-t.curl)/SCALE.curl, (F.spread-t.spread)/SCALE.spread);
+    const g = vowelGap(S.feat, templateOf(k), k), d = Math.hypot(g.ap, g.curl, g.spread);
     const m = Math.exp(-d*d/2); S.match[k] = m;
     if (m > bm) { bm = m; best = k; }
     w[k] = m*m*m + 1e-6; sum += w[k];
@@ -656,7 +659,8 @@ function update(){
     }
     let ok = false;
     // Close enough: a good match, and nearly as good as the best (neighbouring vowels sit close together)
-    const near = (v, min) => (S.match[v] || 0) > min && S.match[v] >= 0.75 * Math.max(...Object.values(S.match));
+    // eh and ih sit closest to their neighbours, so they get a little more room
+    const near = (v, min) => (S.match[v] || 0) > min && S.match[v] >= ((v === "ih" || v === "eh") ? 0.6 : 0.75) * Math.max(...Object.values(S.match));
     if (L.id === "shapes") ok = S.voice && near(it.v, 0.35);
     if (L.id === "fill")   ok = S.voice && S.match[it.v] > 0.35 && Math.abs(S.breath - it.b) < 0.12;
     if (L.id === "glide") {
@@ -712,25 +716,63 @@ function coachClear(){ wrongSince = 0; tip = ""; S.lastAdvice = null; }
 function coachLater(fn){
   const now = performance.now();
   if (!wrongSince) wrongSince = now;
-  if (now - wrongSince > 1300 && now - tipAt > 700) { tip = fn() || ""; tipAt = now; noteTip(tip); }
+  if (now - wrongSince > 1300 && now - tipAt > 700) { tip = freshTip(fn() || "", now, false); tipAt = now; noteTip(tip); }
 }
+// Hearing the same tip again and again doesn't help. Every third time a tip comes up in an item
+// (or every 6 seconds it stays on screen), say it another way and point at the little hands.
+const ALT = {
+  "Push your vowel hand forward as you open your fist.": "Try it in two parts: push your vowel hand towards the camera and hold it there, then open your fist.",
+  "That was a b. For p, jab your vowel hand forward quickly, right as you open your fist.": "Keep your fist closed, then jab your vowel hand at the camera and open your fist in the same moment.",
+  "That was a z. For s, push your vowel hand further forward for a stronger hiss.": "Still a z. Bring your vowel hand much closer to the camera than feels natural, and hold it there for the hiss.",
+  "That was an s. For z, use a gentler breath: pull your vowel hand back a little.": "Still an s. Keep your vowel hand only a little way forward, nearer your body.",
+  "Straighten your fingers a little.": "Let your fingers uncurl a little, as if you're starting to open your hand.",
+  "Curl your fingers over a little more.": "Bend your fingers at the knuckles a little, as if holding a ball.",
+  "Move your thumb further away from your fingers.": "Open the gap between your thumb and fingertips a little, like a beak opening.",
+  "Bring your thumb closer to your fingertips.": "Close the gap between your thumb and fingertips a little at a time.",
+  "Spread your fingers wider apart.": "Stretch your fingers out wide, like a star.",
+  "Bring your fingers closer together.": "Let your fingers relax in towards each other.",
+  "Move your thumb away from your fingertips.": "Tuck your thumb against your palm, out of the way of your fingers.",
+  "Point your fingertips straight at the camera.": "Turn your hand so you're looking at your fingertips, all pointing at the camera.",
+};
+let tipCount = {}, tipBase = "", tipShownAt = 0, tipText = "";
+function freshTip(t, now, discrete){
+  if (!t || /^(Show me|Nearly there|Got it|Good shape)/.test(t)) return t;
+  if (!discrete && t === tipBase && now - tipShownAt < 6000) return tipText;   // still on screen
+  const n = tipCount[t] = (tipCount[t] || 0) + 1;
+  tipBase = t; tipShownAt = now;
+  tipText = n % 3 === 0 ? (pulseDemo(), ALT[t] || "Have a look at the little hands in the corner, then copy them slowly.") : t;
+  return tipText;
+}
+function pulseDemo(){ const el = $("demo"); if (!el) return; el.classList.remove("pulse"); void el.offsetWidth; el.classList.add("pulse"); }
+function freshItem(){ tipCount = {}; tipBase = ""; S.said = {}; }
 function coachVowel(v){
   if (!S.voice || !S.featSlow) return "Show me your vowel hand.";
   // Judge the hand as it has looked over the last half second, not every flicker
   const t = templateOf(v), F = S.featSlow;
-  const d = { ap:(F.ap-t.ap)/SCALE.ap, curl:(F.curl-t.curl)/SCALE.curl, spread:(F.spread-t.spread)/SCALE.spread };
+  const d = vowelGap(F, t, v);
   let k = Object.keys(d).sort((a,b) => Math.abs(d[b]) - Math.abs(d[a]))[0];
   const last = S.lastAdvice;
   // Stick with the last piece of advice unless something else is clearly further out
   if (last && last.v === v && Math.abs(d[last.k]) > 0.8 && Math.abs(d[k]) < Math.abs(d[last.k]) + 0.5) k = last.k;
-  if (Math.abs(d[k]) < 0.8) { S.lastAdvice = null; return "Nearly there. Hold it nice and steady."; }
+  if (Math.abs(d[k]) < 0.8) return "Nearly there. Hold it nice and steady.";
   const dir = Math.sign(d[k]);
-  // Never flip straight to the opposite advice unless the hand has clearly gone too far
-  if (last && last.v === v && last.k === k && last.dir !== dir && Math.abs(d[k]) < 1.3) return "Nearly there. Hold it nice and steady.";
   S.lastAdvice = { v, k, dir };
+  // Within one item, never give the opposite of advice already given: say it has gone a touch too far instead
+  const said = S.said || (S.said = {});
+  if (said[v+k] === undefined) said[v+k] = dir;
+  else if (said[v+k] !== dir) return OVERSHOOT[k];
   return { ap: d.ap > 0 ? "Bring your thumb closer to your fingertips." : "Move your thumb further away from your fingers.",
            curl: d.curl > 0 ? "Curl your fingers over a little more." : "Straighten your fingers a little.",
            spread: d.spread > 0 ? "Bring your fingers closer together." : "Spread your fingers wider apart." }[k];
+}
+const OVERSHOOT = { ap:"That's a touch too far. Ease your thumb back halfway.", curl:"That's a touch too far. Ease your fingers back halfway.",
+  spread:"That's a touch too far. Ease your fingers back halfway." };
+// How far the hand is from a vowel's shape, in steps. ee is the widest, straightest shape,
+// so going further than ee in any direction still counts as ee.
+function vowelGap(F, t, v){
+  const d = { ap:(F.ap-t.ap)/SCALE.ap, curl:(F.curl-t.curl)/SCALE.curl, spread:(F.spread-t.spread)/SCALE.spread };
+  if (v === "ee") for (const k in d) d[k] = Math.min(d[k], 0);
+  return d;
 }
 function fingerState(lm){
   const p = palm(lm);
@@ -753,7 +795,7 @@ function coachArt(c){
   }
   const want = WANT_FINGERS[c];
   if (c === "lips") { const up = st.ext.findIndex(e => e); return up >= 0 ? `Curl your ${FINGERS[up]} finger down too, into a fist.` : "Tuck your thumb in, and keep the fist closed."; }
-  if (st.touching) return "Move your thumb away from your fingertips.";
+  if (st.touching && st.ext[st.near]) return "Move your thumb away from your fingertips.";
   for (let i=0;i<4;i++) {
     if (want[i] && !st.ext[i]) return `Lift your ${FINGERS[i]} finger straight up.`;
     if (!want[i] && st.ext[i]) return `Fold your ${FINGERS[i]} finger down.`;
@@ -774,7 +816,7 @@ function moveDone(m){
   if (m === "b" || m === "p") demo("lips"); else if (m === "z" || m === "s") demo("s");
   setTimeout(() => { S.waiting = false; ding(); nextItem(); }, 700);
 }
-function say(t){ tip = t; tipAt = performance.now(); wrongSince = performance.now(); noteTip(t); }
+function say(t){ t = freshTip(t, performance.now(), true); tip = t; tipAt = performance.now(); wrongSince = performance.now(); noteTip(t); }
 function updateMoves(it, now){
   const shape = S.art ? consShape(S.art) : "none"; S.artShape = shape;
   if (now > demoUntil) { glide(A.voiceGain.gain, clamp(S.breath/0.6)*0.5); setFormants(S.f1, S.f2); glide(A.osc.frequency, S.pitch, 0.05); }

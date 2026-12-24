@@ -51,6 +51,8 @@
   #pdone { grid-area:1/1; position:relative; padding:16px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; background:rgba(15,17,21,.82); text-align:center; }
   #pdone[hidden] { display:none; }
   .tick { width:120px; height:120px; border-radius:50%; background:#2ea043; display:flex; align-items:center; justify-content:center; animation:pop .35s ease-out; }
+  #pdemo.pulse { animation:pulse .7s ease-in-out 3; }
+  @keyframes pulse { 50% { box-shadow:0 0 0 4px var(--voice); } }
   @keyframes pop { from { transform:scale(.4); opacity:0 } to { transform:scale(1); opacity:1 } }
   #pdone p { margin:0; font-size:1.3rem; font-weight:700; }
   .prow { display:flex; gap:10px; flex-wrap:wrap; justify-content:center; }
@@ -340,7 +342,7 @@ function templateOf(k, P){
   return VOWELS[k].shape;
 }
 const CLOSE = { lips:{ burst:900, Q:0.7 }, tip:{ burst:4200, Q:1 }, back:{ burst:2000, Q:1.6 }, ch:{ burst:2900, Q:1.3, len:0.13 } };
-const FRIC = { s:{ f:6500, Q:1.6, g:0.55 }, sh:{ f:2700, Q:1.3, g:0.55 }, th:{ f:4500, Q:0.35, g:0.16 }, f:{ f:5000, Q:0.45, g:0.22 } };
+const FRIC = { s:{ f:6500, Q:1.6, g:0.55 }, sh:{ f:2700, Q:1.3, g:0.55 }, th:{ f:4500, Q:0.35, g:0.34 }, f:{ f:5000, Q:0.45, g:0.22 } };
 const APPROX = { l:{ f1:360, f2:1050, f3:2700 }, r:{ f1:420, f2:1150, f3:1650 } };
 const NAMES = { lips:"a fist", tip:"thumb on middle fingertip", back:"thumb on little fingertip", ch:"fingers bunched at the camera",
   s:"the s shape", sh:"the sh shape", th:"the th shape", f:"thumb on index fingertip", l:"index finger up", r:"thumb on ring fingertip", open:"an open hand" };
@@ -393,8 +395,18 @@ function consShape(lm){
   const st = fingerState(lm), [i,m,r,l] = st.ext;
   if (st.fwd > 0.45 && st.bunch < 0.6) return "ch";
   if (!i && !m && !r && !l) return "lips";
-  if (st.touching) return ["f","tip","r","back"][st.near];
-  return { "1100":"s", "1110":"sh", "0100":"th", "1000":"l" }[(i?1:0)+""+(m?1:0)+(r?1:0)+(l?1:0)] || "open";
+  const shape = { "1100":"s", "1110":"sh", "0100":"th", "1000":"l" }[(i?1:0)+""+(m?1:0)+(r?1:0)+(l?1:0)];
+  // A thumb resting on a folded finger is just tucked away, not a touch: l, s, sh and th work with the thumb in or out
+  if (st.touching && !(shape && !st.ext[st.near])) return ["f","tip","r","back"][st.near];
+  return shape || "open";
+}
+
+// How far the hand is from a vowel's shape, in steps. ee is the widest, straightest shape,
+// so going further than ee in any direction still counts as ee.
+function vowelGap(F, t, v){
+  const d = { ap:(F.ap-t.ap)/SCALE.ap, curl:(F.curl-t.curl)/SCALE.curl, spread:(F.spread-t.spread)/SCALE.spread };
+  if (v === "ee") for (const k in d) d[k] = Math.min(d[k], 0);
+  return d;
 }
 
 // ---------- coaching sentences ----------
@@ -405,20 +417,24 @@ function coachVowel(v){
   if (!S.voice || !S.featSlow) return "Show me your vowel hand.";
   // Judge the hand as it has looked over the last half second, not every flicker
   const t = templateOf(v, P), F = S.featSlow;
-  const d = { ap:(F.ap-t.ap)/SCALE.ap, curl:(F.curl-t.curl)/SCALE.curl, spread:(F.spread-t.spread)/SCALE.spread };
+  const d = vowelGap(F, t, v);
   let k = Object.keys(d).sort((a,b) => Math.abs(d[b]) - Math.abs(d[a]))[0];
   const last = S.lastAdvice;
   // Stick with the last piece of advice unless something else is clearly further out
   if (last && last.v === v && Math.abs(d[last.k]) > 0.8 && Math.abs(d[k]) < Math.abs(d[last.k]) + 0.5) k = last.k;
-  if (Math.abs(d[k]) < 0.8) { S.lastAdvice = null; return "Nearly there. Hold it nice and steady."; }
+  if (Math.abs(d[k]) < 0.8) return "Nearly there. Hold it nice and steady.";
   const dir = Math.sign(d[k]);
-  // Never flip straight to the opposite advice unless the hand has clearly gone too far
-  if (last && last.v === v && last.k === k && last.dir !== dir && Math.abs(d[k]) < 1.3) return "Nearly there. Hold it nice and steady.";
   S.lastAdvice = { v, k, dir };
+  // Within one try, never give the opposite of advice already given: say it has gone a touch too far instead
+  const said = S.said || (S.said = {});
+  if (said[v+k] === undefined) said[v+k] = dir;
+  else if (said[v+k] !== dir) return OVERSHOOT[k];
   return { ap: d.ap > 0 ? "Bring your thumb closer to your fingertips." : "Move your thumb further away from your fingers.",
            curl: d.curl > 0 ? "Curl your fingers over a little more." : "Straighten your fingers a little.",
            spread: d.spread > 0 ? "Bring your fingers closer together." : "Spread your fingers wider apart." }[k];
 }
+const OVERSHOOT = { ap:"That's a touch too far. Ease your thumb back halfway.", curl:"That's a touch too far. Ease your fingers back halfway.",
+  spread:"That's a touch too far. Ease your fingers back halfway." };
 function coachArt(c){
   if (!S.art) return "Show me your strong hand.";
   const st = fingerState(S.art);
@@ -430,7 +446,7 @@ function coachArt(c){
   }
   const want = WANT_FINGERS[c];
   if (c === "lips") { const up = st.ext.findIndex(e => e); return up >= 0 ? `Curl your ${FINGERS[up]} finger down too, into a fist.` : "Keep the fist closed."; }
-  if (st.touching) return "Move your thumb away from your fingertips.";
+  if (st.touching && st.ext[st.near]) return "Move your thumb away from your fingertips.";
   for (let i=0;i<4;i++) {
     if (want[i] && !st.ext[i]) return `Lift your ${FINGERS[i]} finger straight up.`;
     if (!want[i] && st.ext[i]) return `Fold your ${FINGERS[i]} finger down.`;
@@ -553,7 +569,7 @@ function reset(){
   Object.assign(S, { voice:null, art:null, feat:null, size:0, breath:0, best:"uh", match:{}, f1:500, f2:1450, pitch:120,
     trail:[], velHist:[], yTrail:[], artShape:"open", prevArt:"open", prevBest:"uh", hold:0, lastJab:0, lastFlick:0,
     ended:false, endY:0, wrongSince:0, tipAt:0, stepStart:performance.now(), yMin:1, yMax:0, restFrames:[], ooAt:0,
-    t0:performance.now(), tips:[], wrongs:[], featSlow:null, lastAdvice:null });
+    t0:performance.now(), tips:[], wrongs:[], featSlow:null, lastAdvice:null, said:{}, tipCount:{}, tipBase:"", tipShownAt:0, tipText:"", restarts:0 });
   [...$("pchips").querySelectorAll(".chip")].forEach(ch => ch.classList.remove("on","done"));
   markChip();
 }
@@ -601,8 +617,7 @@ function readHands(now){
     S.featSlow = S.featSlow ? mixShape(S.featSlow, f, 0.12) : f;
     let best = "uh", bm = -1, w = {}, sum = 0;
     for (const k of VK) {
-      const t = templateOf(k, P), F = S.feat;
-      const d = Math.hypot((F.ap-t.ap)/SCALE.ap, (F.curl-t.curl)/SCALE.curl, (F.spread-t.spread)/SCALE.spread), m = Math.exp(-d*d/2);
+      const g = vowelGap(S.feat, templateOf(k, P), k), d = Math.hypot(g.ap, g.curl, g.spread), m = Math.exp(-d*d/2);
       S.match[k] = m; if (m > bm) { bm = m; best = k; } w[k] = m*m*m + 1e-6; sum += w[k];
     }
     S.best = best;
@@ -651,16 +666,44 @@ function sound(E){
 }
 
 // Close enough to a vowel: a good match, and nearly as good as the best one (neighbouring vowels sit close together)
-function near(v, min){ const m = S.match[v] || 0; return m > min && m >= 0.75 * Math.max(...Object.values(S.match)); }
+// eh and ih sit closest to their neighbours, so they get a little more room
+function near(v, min){ const m = S.match[v] || 0, r = (v === "ih" || v === "eh") ? 0.6 : 0.75; return m > min && m >= r * Math.max(...Object.values(S.match)); }
 function coachLater(fn){
   const now = performance.now();
   if (!S.wrongSince) S.wrongSince = now;
-  if (now - S.wrongSince > 1300 && now - S.tipAt > 900) { const t = fn(); if (t) { say(t); if (S.tips[S.tips.length-1] !== t && S.tips.length < 12) S.tips.push(t); } S.tipAt = now; }
+  if (now - S.wrongSince > 1300 && now - S.tipAt > 900) { const t = freshTip(fn(), now, false); if (t) { say(t); if (S.tips[S.tips.length-1] !== t && S.tips.length < 12) S.tips.push(t); } S.tipAt = now; }
 }
-function tell(t){ say(t); S.tipAt = performance.now(); S.wrongSince = performance.now(); if (S.wrongs.length < 12) S.wrongs.push(t); }
+function tell(t){ t = freshTip(t, performance.now(), true); say(t); S.tipAt = performance.now(); S.wrongSince = performance.now(); if (S.wrongs.length < 12) S.wrongs.push(t); }
+// Hearing the same tip again and again doesn't help. Every third time a tip comes up in a step
+// (or every 6 seconds it stays on screen), say it another way and point at the little hands.
+const ALT = {
+  "Push your vowel hand forward as you open.": "Try it in two parts: push your vowel hand towards the camera and hold it there, then open your fist.",
+  "Jab your vowel hand forward quickly, right as you open.": "Keep your fist closed, then jab your vowel hand at the camera and open your fist in the same moment.",
+  "That was a z. For s, push your vowel hand further forward for a stronger hiss.": "Still a z. Bring your vowel hand much closer to the camera than feels natural, and hold it there for the hiss.",
+  "That was an s. For z, use a gentler breath: pull your vowel hand back a little.": "Still an s. Keep your vowel hand only a little way forward, nearer your body.",
+  "Let's start that word again from the beginning.": "Let's start again. Take your time: I'll wait longer for each part now.",
+  "Keep breathing with your vowel hand while it's closed. That makes the hum.": "Push your vowel hand towards the camera and keep it there while your fist stays closed.",
+  "Straighten your fingers a little.": "Let your fingers uncurl a little, as if you're starting to open your hand.",
+  "Curl your fingers over a little more.": "Bend your fingers at the knuckles a little, as if holding a ball.",
+  "Move your thumb further away from your fingers.": "Open the gap between your thumb and fingertips a little, like a beak opening.",
+  "Bring your thumb closer to your fingertips.": "Close the gap between your thumb and fingertips a little at a time.",
+  "Spread your fingers wider apart.": "Stretch your fingers out wide, like a star.",
+  "Bring your fingers closer together.": "Let your fingers relax in towards each other.",
+  "Move your thumb away from your fingertips.": "Tuck your thumb against your palm, out of the way of your fingers.",
+  "Point your fingertips straight at the camera.": "Turn your hand so you're looking at your fingertips, all pointing at the camera.",
+};
+function freshTip(t, now, discrete){
+  if (!t || /^(Show me|Nearly there|Got it|Good shape)/.test(t)) return t;
+  if (!discrete && t === S.tipBase && now - S.tipShownAt < 6000) return S.tipText;   // still on screen
+  const n = S.tipCount[t] = (S.tipCount[t] || 0) + 1;
+  S.tipBase = t; S.tipShownAt = now;
+  S.tipText = n % 3 === 0 ? (pulseDemo(), ALT[t] || "Have a look at the little hands in the corner, then copy them slowly.") : t;
+  return S.tipText;
+}
+function pulseDemo(){ const el = $("pdemo"); if (!el) return; el.classList.remove("pulse"); void el.offsetWidth; el.classList.add("pulse"); }
 const mlog = (ev, d) => window.HSLog && window.HSLog.event(ev, d);
 function pass(){
-  stepI++; S.hold = 0; S.wrongSince = 0; S.stepStart = performance.now(); markChip();
+  stepI++; S.hold = 0; S.wrongSince = 0; S.tipCount = {}; S.tipBase = ""; S.stepStart = performance.now(); markChip();
   if (stepI >= steps.length) {
     done = true; chime(); $("pdone").hidden = false; say("");
     mlog("try_done", { move:card.v, ms:Math.round(performance.now()-S.t0), tips:S.tips, wrongs:S.wrongs });
@@ -698,7 +741,10 @@ function update(now){
       if (E.flick && br > 0.15) pass();
       else coachLater(() => !S.voice ? "Show me your vowel hand." : br <= 0.15 ? "Push forward to make a sound first, then flick down to end it." : "Flick your hand down quickly and sharply.");
       break;
-    case "shape":  holdFor(S.art && a === st.a, 20, () => coachArt(st.a)); break;
+    case "shape":  holdFor(S.art && a === st.a, 20, () => coachArt(st.a));
+                   // hiss shapes only make a sound with breath: say so, so nobody thinks it's broken
+                   if (FRIC[st.a] && a === st.a && br < 0.1) say("Good shape. Push your vowel hand towards the camera to hear it.");
+                   break;
     case "hum":    holdFor(S.art && a === st.a && br > 0.15, 10, () => a !== st.a ? "Make " + NAMES[st.a] + " with your strong hand. " + coachArt(st.a) : "Keep breathing with your vowel hand while it's closed. That makes the hum."); break;
     case "approx": holdFor(S.art && a === st.a && br > 0.15, 10, () => a !== st.a ? coachArt(st.a) : "Push your vowel hand forward to breathe."); break;
     case "fric":
@@ -723,7 +769,8 @@ function update(now){
       break;
   }
   // a word that stalls starts again
-  if (card.sounds && stepI > 0 && now - S.stepStart > 6000) { stepI = 0; S.stepStart = now; markChip(); tell("Let's start that word again from the beginning."); }
+  // and each time it does, it waits a little longer (6 seconds, then up to 15)
+  if (card.sounds && stepI > 0 && now - S.stepStart > 6000 + 3000 * Math.min(S.restarts, 3)) { stepI = 0; S.stepStart = now; S.restarts++; markChip(); tell("Let's start that word again from the beginning."); }
   S.prevArt = a; S.prevBest = S.best;
 }
 

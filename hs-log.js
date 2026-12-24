@@ -7,7 +7,7 @@
     entry: "entry.1812425578",
     contact: "the person running the Handspeak trial",
   };
-  const VERSION = "2026-12-20";
+  const VERSION = "2026-12-24";
   const KEY = "handvoice.log";
 
   let st = {};
